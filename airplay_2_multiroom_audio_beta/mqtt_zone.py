@@ -25,6 +25,8 @@ import os
 import re
 import threading
 
+import ha_package
+
 log = logging.getLogger(__name__)
 # paho logs a harmless "Client is not connected" at ERROR when publish.multiple()
 # disconnects; our own warning covers real failures.
@@ -144,6 +146,7 @@ def publish_discovery(zone_name: str) -> None:
     if not host or zone_name in _published:
         return
     _published.add(zone_name)
+    ha_package.write_zone(zone_name, topic_for(zone_name))
 
     def run():
         try:

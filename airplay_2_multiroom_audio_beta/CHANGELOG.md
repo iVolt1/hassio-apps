@@ -5,6 +5,15 @@ Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added (0.209)
+
+- `ha_package` option (off by default): writes a Home Assistant package per
+  zone to `packages/airplay2_zones/`, with a Shairport Sync Media Player
+  entity (`media_player.<zone>_airplay`) and a universal "<zone> Speaker"
+  player (`media_player.<zone>_speaker`) that controls Music Assistant's
+  player while Music Assistant plays and the sender, such as an iPhone,
+  otherwise. Maps Home Assistant's config folder for that.
+
 ### Changed (0.208)
 
 - Each zone also publishes shairport-sync's raw metadata items under

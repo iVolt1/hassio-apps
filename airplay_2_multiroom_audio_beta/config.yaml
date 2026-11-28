@@ -1,5 +1,5 @@
 name: Airplay2 Multiroom Audio Beta
-version: 0.208
+version: 0.209
 slug: airplay_2_multiroom_audio_beta
 description: Create AirPlay 2 receivers from local audio devices, one per pulseaudio physical remap sink output. Remap sinks with automatic or custom names can be created in the Multi-Room Audio Controlle Home Assistand app.
 arch:
@@ -8,6 +8,8 @@ arch:
 map:
   - addon_config:rw
   - media:rw
+  # ha_package option: writes packages/airplay2_zones/ in Home Assistant's config
+  - homeassistant_config:rw
 host_network: true
 ingress: true
 ingress_port: 8285
@@ -40,10 +42,12 @@ options:
   log_level: vv
   bt_reset_on_start: false
   mqtt: true
+  ha_package: false
 schema:
   log_level: list(v|vv|vvv)
   bt_reset_on_start: bool
   mqtt: bool
+  ha_package: bool
   # Sinks, combine sinks, card settings and which zones are on are set in the
   # web panel and kept in /config/panel-settings.json (they were options here
   # before 0.189).
