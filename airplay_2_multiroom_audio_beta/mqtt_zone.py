@@ -7,7 +7,8 @@ The managers can't ask the Supervisor themselves: with ap2_ip set they run in
 the zones' network namespace, which has no route to it.
 
 Each zone publishes under airplay2/<zone>/ (artist, title, album, volume,
-play_start, play_end, ... and the cover), with retain on, announces its
+play_start, play_end, ... and the cover, plus the raw core/ and ssnc/
+items Music Assistant reads), not retained, announces its
 sensors to Home Assistant (MQTT discovery) and takes remote commands on
 airplay2/<zone>/remote (play, pause, nextitem, previtem, volumeup, ...).
 No broker, or the add-on's mqtt option off: no block, as before.
@@ -57,9 +58,13 @@ def mqtt_block(zone_name: str) -> str:
         lines.append(f"  password = {_quote(os.environ.get('AP2_MQTT_PASSWORD', ''))};")
     lines += [
         f"  topic = {_quote(topic_for(zone_name))};",
+        # raw core/ and ssnc/ items: what Music Assistant's AirPlay provider reads
+        '  publish_raw = "yes";',
         '  publish_parsed = "yes";',
         '  publish_cover = "yes";',
-        '  publish_retain = "yes";',
+        # Not retained: a retained raw item replays a session that has ended to anyone
+        # who subscribes later. shairport-sync retains its autodiscovery regardless.
+        '  publish_retain = "no";',
         '  enable_autodiscovery = "yes";',
         '  enable_remote = "yes";',
     ]
@@ -114,7 +119,7 @@ def discovery_messages(zone_name: str):
             }),
             "retain": True,
         })
-    # The cover art shairport-sync publishes (raw image bytes, retained).
+    # The cover art shairport-sync publishes (raw image bytes, not retained).
     msgs.append({
         "topic": f"homeassistant/image/{uid}/cover/config",
         "payload": json.dumps({
