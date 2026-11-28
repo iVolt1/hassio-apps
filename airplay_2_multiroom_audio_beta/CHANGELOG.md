@@ -5,6 +5,17 @@ Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed (0.208)
+
+- Each zone also publishes shairport-sync's raw metadata items under
+  `airplay2/<zone>/core/<code>` and `airplay2/<zone>/ssnc/<code>`. Music
+  Assistant's AirPlay provider reads these to show and control what another
+  device, such as an iPhone, plays on a zone.
+- Zone messages are no longer retained, so a late subscriber such as a
+  restarted Music Assistant does not see a session that has already ended.
+  After Home Assistant or the broker restarts, the zone sensors and Cover
+  stay empty until the zone next plays. Discovery is still retained.
+
 ### Fixed (0.207)
 
 - Music Assistant no longer loses the zones after the add-on restarts or
