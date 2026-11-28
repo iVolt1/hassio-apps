@@ -96,6 +96,25 @@ With the **Mosquitto broker** add-on installed, every zone publishes over MQTT. 
 - **Remote control:** the buttons publish to the zone's remote topic; you can also publish `play`, `pause`, `playpause`, `nextitem`, `previtem`, `volumeup`, `volumedown` or `stop` to `airplay2/<zone>/remote`. The command goes to the sender that is playing to the zone, for example the iPhone. There is no command to set an absolute volume.
 - With `ap2_ip` set, the zones reach the broker on this host's LAN address, so Mosquitto's MQTT port (1883) must stay mapped to the host, as it is by default.
 
+### One Home Assistant media player per zone (`ha_package`)
+
+Music Assistant's media player for a zone only controls what Music Assistant plays, and the Shairport Sync Media Player integration only controls another sender, such as an iPhone. With the `ha_package` option on, the add-on writes a Home Assistant package for every zone, so one entity controls the zone whoever plays to it:
+
+- `media_player.<zone>_airplay` ("<zone> AirPlay"): the Shairport Sync Media Player integration on the zone's MQTT topic.
+- `media_player.<zone>_speaker` ("<zone> Speaker"): a universal media player over Music Assistant's player for the zone (`media_player.<zone>`) and the one above. While another sender plays, its controls go to that sender; otherwise to Music Assistant. Point a tile with a volume slider at this one.
+
+Setup, once:
+
+1. Install **Shairport Sync Media Player** from HACS (`parautenbach/hass-shairport-sync`). If you already added zones in it through its UI, delete those entries; the package now adds them.
+2. Turn on packages in `configuration.yaml`:
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+3. Turn on `ha_package`, restart the add-on, then restart Home Assistant.
+
+The files are in `packages/airplay2_zones/`, one per zone. They're rewritten only when a zone changes, and the zone's log then says to restart Home Assistant, which reads packages only at its start. Turning the option off removes the folder. `<zone>` in the entity ids is the zone name in lower case with spaces and other symbols as `_`; a zone whose Music Assistant player is named differently gets no Music Assistant child, and its Speaker player follows the AirPlay one. A package for a zone that no longer exists stays until you delete its file.
+
 ### Using a Bluetooth speaker as a zone
 
 A Bluetooth speaker can be an AirPlay 2 zone like any other output, as long as PulseAudio sees it as a sink and a remap sink has been built on top of it.

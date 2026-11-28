@@ -226,7 +226,10 @@ MQTT_EXPORT='if ! bashio::config.false mqtt && bashio::services.available mqtt; 
     export AP2_MQTT_PORT="$(bashio::services mqtt port)"
     export AP2_MQTT_USER="$(bashio::services mqtt username)"
     export AP2_MQTT_PASSWORD="$(bashio::services mqtt password)"
-fi'
+fi
+# ha_package.py: Home Assistant package per zone, or none (and no folder left behind)
+if bashio::config.true ha_package; then export AP2_HA_PACKAGE=1
+else rm -rf /homeassistant/packages/airplay2_zones; fi'
 if [ -n "${NETNS_EXEC}" ] && [ -n "${AP2_HOST_IP}" ]; then
     MQTT_EXPORT="${MQTT_EXPORT}
 if [ -n \"\${AP2_MQTT_HOST:-}\" ]; then export AP2_MQTT_HOST=\"${AP2_HOST_IP}\"; fi"
