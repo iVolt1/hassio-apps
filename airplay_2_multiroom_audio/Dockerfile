@@ -44,10 +44,14 @@ WORKDIR /tmp
 # buffered AirPlay 2 packets (Music Assistant's cliairplay), take the audio format from
 # the stream SETUP's audioFormat instead. See mikebrady/shairport-sync#2319.
 COPY sps-ssrc0-fallback.patch /tmp/sps-ssrc0-fallback.patch
+# Stable: pinned to the tested development commit (version string
+# 5.7-dev-125-g6eb119a6), so a rebuild can't pull in untested upstream changes.
+# The beta add-on builds the development branch as it is.
+ARG SPS_COMMIT=6eb119a698c85c36145dc7d8fab58ac79a0c4411
 RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
 #RUN git clone --depth 1 --branch 5.6.3 https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
     cd shairport-sync-ap2 && \
-    git switch development && \
+    git checkout ${SPS_COMMIT} && \
     #git apply /tmp/sps-ssrc0-fallback.patch && \
     autoreconf -fi && \
     ./configure \

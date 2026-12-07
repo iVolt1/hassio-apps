@@ -21,6 +21,10 @@ Highlights:
   with the AirPlay 2 zones; **line in** to AirPlay; **combine sinks** and
   custom channel pairs.
 
+shairport-sync for the zones is built from a fixed commit of its development
+branch (`5.7-dev-125-g6eb119a6`), the one the beta was tested with, instead of
+whatever the branch holds at build time.
+
 Kept from 2.01: Cast zones have a `<zone>-ap2.custom` file too, and a
 `name = "...";` there renames the zone (e.g. `Living_Room` to `Living Room`).
 
