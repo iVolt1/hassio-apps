@@ -37,7 +37,7 @@ See the add-on's [README](airplay_2_multiroom_audio/README.md) for setup and tro
 | **AirPlay 2 Multiroom Audio** | Stable releases. Recommended. |
 | **AirPlay 2 Multiroom Audio Beta** | New changes before they reach stable. May be less reliable. |
 
-Install one or the other, not both: they would advertise the same zones on your network. To switch, copy `port_map.txt`, `http_port_map.txt` and your `*-ap2.custom` files from one add-on's `addon_configs/<slug>/shairport-sync/config/` folder to the other's before starting it, so your zones keep their identity in Music Assistant.
+Install one or the other, not both: they would advertise the same zones on your network. To switch, stop the add-on you're leaving and copy everything in its `addon_configs/<slug>/` folder into the other add-on's folder before starting it. Your zones, sinks and web panel settings then carry over, and the zones keep their identity in Music Assistant.
 
 ## Support
 

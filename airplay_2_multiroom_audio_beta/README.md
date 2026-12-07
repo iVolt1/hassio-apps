@@ -63,7 +63,7 @@ Logs live under `/config/shairport-sync/logs/`:
 
 ### Custom `general` configuration per zone
 
-Each sink-backed zone's `shairport-sync` configuration is regenerated on every start, so edits made directly to `<zone name>-ap2.conf` are overwritten. To keep per-zone settings across restarts and updates, use the zone's custom file instead. It's what makes per-device tweaks possible, such as the latency offset a Bluetooth speaker or a Cast device needs to stay in sync with your other rooms (for Bluetooth, see **Using a Bluetooth speaker as a zone** below):
+Each zone's (sink-backed, Bluetooth or Cast) `shairport-sync` configuration is regenerated on every start, so edits made directly to `<zone name>-ap2.conf` are overwritten. To keep per-zone settings across restarts and updates, use the zone's custom file instead. It's what makes per-device tweaks possible, such as the latency offset a Bluetooth speaker or a Cast device needs to stay in sync with your other rooms (for Bluetooth, see **Using a Bluetooth speaker as a zone** below):
 
 ```
 /config/shairport-sync/config/<zone name>-ap2.custom
@@ -73,7 +73,8 @@ Each sink-backed zone's `shairport-sync` configuration is regenerated on every s
 
 - The file is created automatically on the first start after the zone exists, containing only comments, so it does nothing until you add settings to it. It is never overwritten once it exists, and one file is created per zone.
 - It is spliced into that zone's `general` block with libconfig's `@include`, so put only bare `general` settings in it, each ending with a semicolon. Don't add a `general = { ... }` wrapper, and don't use it for other groups such as `sessioncontrol` or `pulseaudio`.
-- Don't set anything the addon already writes into `general`: `name`, `port`, `interface`, `output_backend`, `udp_port_base`, or `mdns_backend`. A key defined twice stops that zone's `shairport-sync` from starting.
+- `name = "...";` renames the zone. For a Cast zone this replaces the underscored name derived from the Cast device, e.g. `Living_Room` → `Living Room`. A renamed zone gets a new AirPlay 2 device ID, so Music Assistant sees it as a new player.
+- Don't set anything else the addon already writes into `general`: `port`, `interface`, `output_backend`, `udp_port_base`, or `mdns_backend`. A key defined twice stops that zone's `shairport-sync` from starting.
 - A syntax error in the file also stops that one zone from starting. The error appears in `<zone name>-ap2.log`.
 - Restart the addon after editing the file.
 

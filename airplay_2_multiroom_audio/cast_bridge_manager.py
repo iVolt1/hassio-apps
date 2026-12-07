@@ -40,9 +40,8 @@ one already owns. This script's own separate HTTP stream
 ports are tracked in a small file of their own
 (${CASTBRIDGE_DIR}/http_port_map.txt), since nothing else needs those.
 
-Discovery happens once at this service's own startup (i.e. once per
-addon restart), same as before. Add a new Cast device -> restart this
-addon to pick it up.
+Discovery keeps listening while this service runs (see Discovery): a Cast
+device that appears or changes address is picked up without a restart.
 """
 
 import fcntl
@@ -53,9 +52,13 @@ import re
 import socket
 import subprocess
 import sys
+import threading
+import tempfile
 import time
+import types
 from pathlib import Path
 
+import mqtt_zone
 import pychromecast
 import zeroconf as zeroconf_lib
 
@@ -76,10 +79,25 @@ PORT_MAP_LOCK_FILE = CONFIG_DIR / ".port_map.lock"
 CASTBRIDGE_DIR = Path("/config/cast-bridge")
 HTTP_PORT_MAP_FILE = CASTBRIDGE_DIR / "http_port_map.txt"
 
-# Shared "media:rw" mount — same host directory the old separate Cast
-# Bridge addon used, kept as-is since nothing about that path was
-# actually part of the config-mismatch problem.
-PIPE_DIR = Path("/media/music/castbridge")
+# The zones' audio FIFOs (shairport-sync pipe backend -> cast_bridge_zone.py).
+# On /dev/shm (tmpfs): every read or write on a FIFO updates its inode times,
+# which on a disk filesystem can wait seconds for a journal commit while the
+# disk is busy, stalling the audio (the same reason Music Assistant moved its
+# FIFOs to /dev/shm). The zones run in the ap2 network namespace but share
+# this container's /dev/shm. They used to live in /media/music/castbridge.
+def _pipe_dir() -> Path:
+    for base in ("/dev/shm", tempfile.gettempdir()):
+        d = Path(base) / "castbridge"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        except OSError:
+            continue
+    return Path("/media/music/castbridge")
+
+
+PIPE_DIR = _pipe_dir()
+OLD_PIPE_DIR = Path("/media/music/castbridge")
 
 # Set by generate_airplay2_services.sh from the default-route interface (or an
 # AIRPLAY_INTERFACE override). Empty means "not restricted": no interface line
@@ -99,10 +117,9 @@ def shairport_verbosity() -> str:
     return "-" + level if level in ("v", "vv", "vvv") else "-vv"
 DISCOVERY_TIMEOUT_SECONDS = int(os.environ.get("CAST_DISCOVERY_TIMEOUT", "10"))
 
-# How long to listen for existing _airplay._tcp mDNS advertisers before
-# deciding which Cast devices already have native AirPlay 2 (see
-# discover_airplay2_names() below). Matches DISCOVERY_TIMEOUT_SECONDS's
-# default rather than adding another knob to tune.
+# A Cast device seen after start waits this long before it is bridged, so
+# its own _airplay._tcp advertisement (if it has native AirPlay 2) has
+# arrived and it can be left alone (see Discovery below).
 AIRPLAY2_MDNS_TYPE = "_airplay._tcp.local."
 AIRPLAY2_PROBE_SECONDS = 5.0
 
@@ -232,50 +249,60 @@ class _AirPlay2NameCollector(zeroconf_lib.ServiceListener):
         pass
 
 
-def discover_airplay2_names(timeout: float = AIRPLAY2_PROBE_SECONDS) -> set:
-    """Briefly browses mDNS for existing _airplay._tcp advertisers and
-    returns their instance names, lowercased. Called once, before this
-    script spawns any of its own shairport-sync bridge instances, so it
-    only ever sees AirPlay 2 receivers this script didn't itself create
-    -- built-in TV/soundbar firmware and the separate PulseAudio-sink
-    zones from generate_airplay2_services.sh, not this run's own bridge
-    zones (those don't exist yet at this point in main()).
-    """
-    zc = zeroconf_lib.Zeroconf()
-    collector = _AirPlay2NameCollector()
-    browser = zeroconf_lib.ServiceBrowser(zc, AIRPLAY2_MDNS_TYPE, collector)
-    try:
-        time.sleep(timeout)
-    finally:
-        browser.cancel()
-        zc.close()
-    return collector.names
+class Discovery:
+    """Listens for Cast devices and AirPlay receivers for as long as the
+    manager runs (one zeroconf instance, no polling): a Cast device that
+    appears or moves wakes the main loop within a moment.
 
+    A Cast device whose friendly name is also advertised as an AirPlay
+    receiver already has native AirPlay 2 (or a sink zone of this add-on
+    has its name) and gets no bridge. The bridges this manager starts
+    advertise too, so their own names are ignored for that check."""
 
-def discover_chromecasts():
-    log.info("Discovering Cast devices (up to %ds)...", DISCOVERY_TIMEOUT_SECONDS)
-    casts, browser = pychromecast.get_chromecasts(timeout=DISCOVERY_TIMEOUT_SECONDS)
-    pychromecast.discovery.stop_discovery(browser)
+    def __init__(self):
+        self.zc = zeroconf_lib.Zeroconf()
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.seen = {}   # uuid -> [CastInfo, first seen (monotonic)]
+        self.airplay = _AirPlay2NameCollector()
+        self.ap_browser = zeroconf_lib.ServiceBrowser(self.zc, AIRPLAY2_MDNS_TYPE, self.airplay)
+        listener = pychromecast.discovery.SimpleCastListener(self._cast, None, self._cast)
+        self.browser = pychromecast.discovery.CastBrowser(listener, self.zc)
+        self.browser.start_discovery()
 
-    log.info("Probing for existing AirPlay 2 receivers (up to %.0fs)...", AIRPLAY2_PROBE_SECONDS)
-    airplay2_names = discover_airplay2_names()
+    def _cast(self, uuid, _service=None):
+        info = self.browser.devices.get(uuid)
+        if info is None or not info.friendly_name or not info.host:
+            return
+        with self.lock:
+            prev = self.seen.get(uuid)
+            self.seen[uuid] = [info, prev[1] if prev else time.monotonic()]
+        self.wake.set()
 
-    if airplay2_names:
-        kept = []
-        for c in casts:
-            if c.cast_info.friendly_name.strip().lower() in airplay2_names:
-                log.info("Excluding '%s' from Cast Bridge (already advertising its own "
-                         "AirPlay 2 receiver)", c.cast_info.friendly_name)
-            else:
-                kept.append(c)
-        casts = kept
+    def ready(self, settle: float):
+        """(Cast devices seen at least settle seconds ago, wrapped as
+        objects with .cast_info; how many are still settling)."""
+        now = time.monotonic()
+        with self.lock:
+            items = list(self.seen.values())
+        done = [types.SimpleNamespace(cast_info=i) for i, t in items if now - t >= settle]
+        return done, len(items) - len(done)
 
-    if casts:
-        log.info("Found %d Cast device(s): %s", len(casts),
-                  ", ".join(c.cast_info.friendly_name for c in casts))
-    else:
-        log.warning("No Cast devices found on this discovery pass.")
-    return casts
+    def has_airplay2(self, friendly: str, own: set) -> bool:
+        n = friendly.strip().lower()
+        try:
+            names = set(self.airplay.names)
+        except RuntimeError:   # changed size while copying; next pass sees it
+            return False
+        return n in names and n not in own
+
+    def close(self):
+        try:
+            self.browser.stop_discovery()
+            self.ap_browser.cancel()
+            self.zc.close()
+        except Exception:
+            pass
 
 
 _logs_opened = set()
@@ -362,8 +389,9 @@ pipe :
   output_rate = {PIPE_SAMPLE_RATE};
   output_format = "{PIPE_OUTPUT_FORMAT}";
 }};
-""")
+{mqtt_zone.mqtt_block(display_name)}""")
 
+    mqtt_zone.publish_discovery(display_name)
     log.info("Starting shairport-sync for '%s' (%s) on port %d -> %s", name, display_name, port, fifo)
     log_fh = open_log(log_file)
     return subprocess.Popen(
@@ -382,72 +410,186 @@ def start_bridge_worker(zone: dict) -> subprocess.Popen:
     )
 
 
+OPT_IN_FILE = Path(os.environ.get("CAST_OPT_IN_FILE", "/data/zones_opt_in"))
+DISCOVERED_FILE = CASTBRIDGE_DIR / "discovered.json"
+
+
+def wanted(name: str) -> bool:
+    """Zones are opt-in (enabled_zones, the web panel's AirPlay checkbox)
+    once remap_sinks.py --first-run has run; before that every Cast device
+    found gets a zone, as it always did."""
+    if not OPT_IN_FILE.exists():
+        return True
+    try:
+        return name in (json.loads(OPTIONS_FILE.read_text()).get("enabled_zones") or [])
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def options_mtime() -> float:
+    try:
+        return OPTIONS_FILE.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def main():
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     CASTBRIDGE_DIR.mkdir(parents=True, exist_ok=True)
     PIPE_DIR.mkdir(parents=True, exist_ok=True)
+    log.info("audio pipes in %s", PIPE_DIR)
+    if PIPE_DIR != OLD_PIPE_DIR:       # FIFOs left in the old place on the disk
+        for p in OLD_PIPE_DIR.glob("*.pipe"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
 
-    casts = discover_chromecasts()
+    disc = Discovery()
+    log.info("Discovering Cast devices (%ds), then listening for new ones...",
+             DISCOVERY_TIMEOUT_SECONDS)
+    time.sleep(DISCOVERY_TIMEOUT_SECONDS)
+    devices = {}     # safe_name -> object with .cast_info, bridged or bridgeable
+    excluded = set()  # safe names left alone (native AirPlay 2)
 
-    # Held from here until the map is saved below, so sink_zone_manager.py
-    # cannot add a zone between our load and our save (which would then
-    # be overwritten by our stale copy).
-    port_map_lock_fh = lock_port_map()
-    port_map = load_name_port_map(PORT_MAP_FILE)
-    http_port_map = load_name_port_map(HTTP_PORT_MAP_FILE)
+    def consider(found, own):
+        """Sorts newly seen devices into devices / excluded; returns the new names."""
+        new = []
+        for c in found:
+            name = safe_name(c.cast_info.friendly_name)
+            if name in devices or name in excluded:
+                continue
+            if disc.has_airplay2(c.cast_info.friendly_name, own):
+                excluded.add(name)
+                log.info("Excluding '%s' from Cast Bridge (already advertising its own "
+                         "AirPlay 2 receiver)", c.cast_info.friendly_name)
+                continue
+            devices[name] = c
+            new.append(name)
+        return new
+
+    first, _ = disc.ready(0)
+    consider(first, set())
+    if devices:
+        log.info("Found %d Cast device(s): %s", len(devices),
+                 ", ".join(c.cast_info.friendly_name for c in devices.values()))
+    else:
+        log.warning("No Cast devices found yet; still listening for them.")
+
+    def publish_devices():
+        # The web panel lists these, so a Cast zone that is off can be switched on.
+        tmp = DISCOVERED_FILE.with_name(DISCOVERED_FILE.name + ".tmp")
+        tmp.write_text(json.dumps([{"key": k, "name": c.cast_info.friendly_name}
+                                   for k, c in devices.items()]))
+        os.replace(tmp, DISCOVERED_FILE)
+    publish_devices()
 
     zones = {}  # safe_name -> {"shairport": Popen, "bridge": Popen, "zone": dict, "sp_port": int, "udp_base": int}
-    next_udp_base = UDP_PORT_BASE
+    udp_bases = {}
 
-    for cast in casts:
-        friendly = cast.cast_info.friendly_name
-        name = safe_name(friendly)
+    def start_zones(names):
+        # Held until the map is saved, so sink_zone_manager.py cannot add a
+        # zone between our load and our save (which would then be
+        # overwritten by our stale copy).
+        port_map_lock_fh = lock_port_map()
+        port_map = load_name_port_map(PORT_MAP_FILE)
+        http_port_map = load_name_port_map(HTTP_PORT_MAP_FILE)
+        for name in names:
+            cast = devices[name]
+            friendly = cast.cast_info.friendly_name
+            sp_port = get_or_assign_port(name, port_map, SHAIRPORT_PORT_BASE)
+            http_port = get_or_assign_port(name, http_port_map, HTTP_PORT_BASE)
+            fifo = str(PIPE_DIR / f"{name}.pipe")
+            # Each zone needs its own UDP port range (shairport-sync's AP2
+            # timing/control/data channels); one per device for this run.
+            udp_base = udp_bases.setdefault(name, UDP_PORT_BASE + 10 * len(udp_bases))
+            sp_proc = start_shairport(name, fifo, sp_port, udp_base)
+            zone = {
+                "name": friendly,
+                "fifo": fifo,
+                "chromecast_name": friendly,
+                "chromecast_host": cast.cast_info.host,
+                "chromecast_port": cast.cast_info.port,
+                "chromecast_uuid": str(cast.cast_info.uuid),
+                "chromecast_model_name": cast.cast_info.model_name,
+                "http_port": http_port,
+                "sample_rate": PIPE_SAMPLE_RATE,
+                "sample_format": FFMPEG_INPUT_FORMAT,
+                "channels": 2,
+            }
+            bridge_proc = start_bridge_worker(zone)
+            zones[name] = {"shairport": sp_proc, "bridge": bridge_proc, "zone": zone,
+                           "sp_port": sp_port, "udp_base": udp_base}
+        save_name_port_map(PORT_MAP_FILE, port_map)
+        save_name_port_map(HTTP_PORT_MAP_FILE, http_port_map)
+        port_map_lock_fh.close()  # releases the flock
 
-        sp_port = get_or_assign_port(name, port_map, SHAIRPORT_PORT_BASE)
-        http_port = get_or_assign_port(name, http_port_map, HTTP_PORT_BASE)
-        fifo = str(PIPE_DIR / f"{name}.pipe")
+    def stop_zone(name):
+        entry = zones.pop(name)
+        log.info("Stopping zone '%s' (switched off)", name)
+        for p in (entry["shairport"], entry["bridge"]):
+            p.terminate()
+        for p in (entry["shairport"], entry["bridge"]):
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
 
-        # Each zone needs its own UDP port range (shairport-sync's AP2
-        # timing/control/data channels) — reusing one across multiple
-        # simultaneously-running receivers would conflict, the same
-        # reason generate_airplay2_services.sh advances its own
-        # UDP_PORT_BASE by 10 per sink zone.
-        udp_base = next_udp_base
-        next_udp_base += 10
-
-        sp_proc = start_shairport(name, fifo, sp_port, udp_base)
-
-        zone = {
-            "name": friendly,
-            "fifo": fifo,
-            "chromecast_name": friendly,
-            "chromecast_host": cast.cast_info.host,
-            "chromecast_port": cast.cast_info.port,
-            "chromecast_uuid": str(cast.cast_info.uuid),
-            "chromecast_model_name": cast.cast_info.model_name,
-            "http_port": http_port,
-            "sample_rate": PIPE_SAMPLE_RATE,
-            "sample_format": FFMPEG_INPUT_FORMAT,
-            "channels": 2,
-        }
-        bridge_proc = start_bridge_worker(zone)
-
-        zones[name] = {"shairport": sp_proc, "bridge": bridge_proc, "zone": zone,
-                        "sp_port": sp_port, "udp_base": udp_base}
-
-    save_name_port_map(PORT_MAP_FILE, port_map)
-    save_name_port_map(HTTP_PORT_MAP_FILE, http_port_map)
-    port_map_lock_fh.close()  # releases the flock
-
-    if not zones:
-        log.warning("No Cast devices to bridge. Idling — restart this addon after your "
-                     "Cast devices are reachable on the network to pick them up.")
+    off = [n for n in devices if not wanted(n)]
+    if off:
+        log.info("Cast zone(s) switched off, not starting: %s", ", ".join(off))
+    start_zones([n for n in devices if wanted(n)])
 
     log.info("All zones started (%d). Supervising.", len(zones))
 
+    mtime = options_mtime()
     try:
         while True:
-            time.sleep(SUPERVISE_INTERVAL_SECONDS)
+            found, settling = disc.ready(AIRPLAY2_PROBE_SECONDS)
+            # Wake on a discovery event, or soon if a device is still settling.
+            disc.wake.wait(2 if settling else SUPERVISE_INTERVAL_SECONDS)
+            disc.wake.clear()
+            found, _ = disc.ready(AIRPLAY2_PROBE_SECONDS)
+            if found:
+                new = consider(found, {n.lower() for n in zones})
+                for c in found:
+                    name = safe_name(c.cast_info.friendly_name)
+                    old = devices.get(name)
+                    if old is None or name in new:
+                        continue
+                    devices[name] = c
+                    if name in zones and (old.cast_info.host, old.cast_info.port) != \
+                            (c.cast_info.host, c.cast_info.port):
+                        # Same device at a new address: point its bridge there.
+                        log.info("Cast device '%s' moved to %s:%s; restarting its bridge",
+                                 name, c.cast_info.host, c.cast_info.port)
+                        entry = zones[name]
+                        entry["zone"]["chromecast_host"] = c.cast_info.host
+                        entry["zone"]["chromecast_port"] = c.cast_info.port
+                        entry["bridge"].terminate()   # restarted below with the new address
+                        try:
+                            entry["bridge"].wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            entry["bridge"].kill()
+                if new:
+                    log.info("New Cast device(s) found: %s", ", ".join(new))
+                    publish_devices()
+                    add = [n for n in new if wanted(n)]
+                    off = [n for n in new if not wanted(n)]
+                    if off:
+                        log.info("Not starting (switched off; tick AirPlay in the web panel): %s",
+                                 ", ".join(off))
+                    if add:
+                        start_zones(add)
+            if options_mtime() != mtime:
+                # The web panel switched a zone on or off.
+                mtime = options_mtime()
+                for name in [n for n in zones if not wanted(n)]:
+                    stop_zone(name)
+                add = [n for n in devices if n not in zones and wanted(n)]
+                if add:
+                    log.info("Starting switched-on Cast zone(s): %s", ", ".join(add))
+                    start_zones(add)
             for name, entry in zones.items():
                 if entry["shairport"].poll() is not None:
                     log.warning("shairport-sync for '%s' died, restarting", name)
@@ -459,6 +601,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        disc.close()
         for entry in zones.values():
             entry["shairport"].terminate()
             entry["bridge"].terminate()
