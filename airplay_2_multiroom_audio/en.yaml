@@ -1,4 +1,28 @@
 configuration:
+  bt_reset_on_start:
+    name: Reset Bluetooth adapter at start
+    description: >-
+      Power-cycle the host's Bluetooth adapter(s) through BlueZ when the
+      add-on starts, before any zone starts (same as bluetoothctl power off /
+      power on). For adapters that stay connected but stop playing audio.
+      The web panel's Bluetooth section has a button for doing this any time.
+  mqtt:
+    name: Publish zones over MQTT
+    description: >-
+      With the Mosquitto broker add-on installed, each zone publishes what it
+      plays (title, artist, album, cover, volume, playing or not) under
+      airplay2/<zone>/, appears in Home Assistant as a device with sensors
+      (MQTT discovery), and takes commands such as play, pause, nextitem and
+      volumeup on airplay2/<zone>/remote. Restart the add-on after changing it.
+  ha_package:
+    name: Home Assistant media player per zone
+    description: >-
+      Writes packages/airplay2_zones/ in Home Assistant's config folder with,
+      for each zone, a "<zone> Speaker" media player whose controls go to
+      Music Assistant's player while it plays and to the sender (an iPhone,
+      say) otherwise. Needs MQTT, the Shairport Sync Media Player integration
+      from HACS, and packages enabled in configuration.yaml. Restart Home
+      Assistant after a zone is added or renamed.
   log_level:
     name: shairport-sync log level
     description: >-

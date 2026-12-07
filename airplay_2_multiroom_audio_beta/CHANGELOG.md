@@ -5,6 +5,13 @@ Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added (0.211)
+
+- Cast zones have a `<zone>-ap2.custom` file too, as stable 2.01 already
+  had: it is included in the zone's `general` block, so settings such as a
+  latency offset work for Cast zones, and `name = "...";` there renames the
+  zone (e.g. `Living_Room` to `Living Room`).
+
 ### Added (0.209)
 
 - `ha_package` option (off by default): writes a Home Assistant package per

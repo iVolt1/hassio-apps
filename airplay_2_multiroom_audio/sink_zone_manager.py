@@ -60,6 +60,8 @@ import threading
 import time
 from pathlib import Path
 
+import mqtt_zone
+
 log = logging.getLogger("sink_zone_manager")
 
 CONFIG_DIR = Path(os.environ.get("SZM_CONFIG_DIR", "/config/shairport-sync/config"))
@@ -97,7 +99,53 @@ EVENT_DEBOUNCE_SECONDS = 2.0
 STOP_GRACE_SECONDS = 4.0
 HEALTHY_AFTER_SECONDS = 60
 
+# A zone's log is cut back to its last LOG_KEEP_BYTES once it passes
+# LOG_MAX_BYTES (a stalled zone can log the same line thousands of times).
+LOG_MAX_BYTES = 20 * 1024 * 1024
+LOG_KEEP_BYTES = 2 * 1024 * 1024
+
+# A zone that is playing (a session started and not stopped) logs
+# statistics every 8 s. When that has worked at least once since the zone
+# started and then stops for STALL_SECONDS while the session goes on, the
+# zone is stuck (receiving audio but not playing it) and is restarted; at
+# most once per STALL_RESTART_GAP_SECONDS.
+STALL_SECONDS = 30
+STALL_RESTART_GAP_SECONDS = 120
+PLAY_START_RE = re.compile(rb"Connection \d+: [^\n]*?playback\. ")
+PLAY_STOP_RE = re.compile(rb"Connection \d+: Playback stopped")
+STATS_RE = re.compile(rb'"player\.c:\d+"\s+-?\d+\.\d+\s')
+# A pause stops the statistics too. shairport-sync logs pause and play only
+# at -vv and up, so the check only runs once one of these has been seen.
+PAUSE_RE = re.compile(rb"SETRATEANCHORI Pause playing")
+RESUME_RE = re.compile(rb"SETRATEANCHORI Start playing")
+
+# The web panel asks for a zone restart by putting a file with the zone's
+# key here (web_panel.py restart_zone()).
+RESTART_DIR = Path(os.environ.get("SZM_RESTART_DIR", "/tmp/airplay2_zone_restart"))
+
 DUPLICATE_SUFFIX_RE = re.compile(r"\.\d+$")
+
+
+def trim_log(path: Path) -> bool:
+    """Cuts a log back to its last LOG_KEEP_BYTES (from a line start) once it
+    is over LOG_MAX_BYTES. shairport-sync appends to it (O_APPEND), so it
+    carries on at the new end. True if it was trimmed."""
+    try:
+        size = path.stat().st_size
+        if size <= LOG_MAX_BYTES:
+            return False
+        with open(path, "r+b") as f:
+            f.seek(size - LOG_KEEP_BYTES)
+            tail = f.read()
+            tail = tail[tail.find(b"\n") + 1:]
+            note = (f"{time.strftime('%a %b %d %H:%M:%S %Z %Y')} - log was over "
+                    f"{LOG_MAX_BYTES // 1048576} MB: kept the last {len(tail) // 1024} kB\n").encode()
+            f.seek(0)
+            f.write(note + tail)
+            f.truncate()
+        return True
+    except OSError:
+        return False
 
 
 # -- shared port_map.txt ------------------------------------------------
@@ -185,7 +233,8 @@ def assign_rtsp_port(name: str) -> int:
 
 # -- PulseAudio ---------------------------------------------------------
 def list_remap_sinks():
-    """Names of the module-remap-sink sinks that should have a zone, in
+    """Names of the module-remap-sink and module-combine-sink sinks (the
+    add-on's combine_sinks) that should have a zone, in
     pactl's order, or None if pactl could not be queried (callers must
     NOT treat None as "no sinks", or a PulseAudio hiccup would tear every
     zone down)."""
@@ -202,9 +251,82 @@ def list_remap_sinks():
     names = []
     for line in res.stdout.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and "module-remap-sink" in parts[2]:
+        if len(parts) >= 3 and ("module-remap-sink" in parts[2]
+                                or "module-combine-sink" in parts[2]):
             names.append(parts[1])
     return names
+
+
+def all_sink_names():
+    """Every sink name, or None if pactl could not be queried."""
+    try:
+        res = subprocess.run(["pactl", "list", "sinks", "short"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    return {p[1] for p in (l.split() for l in res.stdout.splitlines()) if len(p) >= 2}
+
+
+OPT_IN_FILE = Path(os.environ.get("SZM_OPT_IN_FILE", "/data/zones_opt_in"))
+PANEL_BUSY_FILE = Path(os.environ.get("SZM_PANEL_BUSY_FILE", "/tmp/airplay2_panel_busy"))
+
+
+class _AllBut:
+    """Set-like 'every key except these' (opt-in: off unless enabled)."""
+    def __init__(self, on):
+        self.on = on
+
+    def __contains__(self, key):
+        return key not in self.on
+
+
+def disabled_zones():
+    """Zone keys whose AirPlay receiver must not run (their sinks stay).
+    Zones are opt-in (the enabled_zones option) once remap_sinks.py
+    --first-run has run; before that, everything not in disabled_zones runs."""
+    try:
+        opts = json.loads(OPTIONS_FILE.read_text())
+    except (OSError, ValueError):
+        opts = {}
+    field = "enabled_zones" if OPT_IN_FILE.exists() else "disabled_zones"
+    keys = opts.get(field) or []
+    keys = {str(k).strip() for k in keys if str(k).strip()} if isinstance(keys, list) else set()
+    return _AllBut(keys) if field == "enabled_zones" else keys
+
+
+def wanted_combines():
+    """[(name, [member sinks])] from the combine_sinks option."""
+    try:
+        entries = json.loads(OPTIONS_FILE.read_text()).get("combine_sinks") or []
+    except (OSError, ValueError):
+        return []
+    out = []
+    for e in entries if isinstance(entries, list) else []:
+        if isinstance(e, dict) and e.get("name") and e.get("enabled") is not False:
+            members = [m.strip() for m in str(e.get("sinks", "")).split(",") if m.strip()]
+            if len(set(members)) >= 2:
+                out.append((str(e["name"]).strip(), members))
+    return out
+
+
+COMBINE_STATE_FILE = Path(os.environ.get("SZM_COMBINE_STATE_FILE",
+                                         "/config/combine_sinks_state.json"))
+REMAP_SINKS_SCRIPT = os.environ.get("SZM_REMAP_SINKS_SCRIPT", "/usr/sbin/remap_sinks.py")
+
+
+def run_remap_sinks(*extra):
+    try:
+        r = subprocess.run(["python3", "-I", REMAP_SINKS_SCRIPT, "--load", *extra],
+                           capture_output=True, text=True, timeout=120)
+        for line in r.stdout.splitlines():
+            if ("already loaded" not in line and
+                    ("loaded" in line or "NOT" in line or "failed" in line or "reloading" in line
+                     or "card volume" in line)):
+                log.info("%s", line)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("remap_sinks.py --load failed: %s", e)
 
 
 def remap_modules():
@@ -322,6 +444,11 @@ def zone_sinks(names):
 
 
 # -- one zone -----------------------------------------------------------
+# log file -> zone key, for every zone that has started, so renaming one
+# zone never removes or shares another zone's log
+LOG_OWNERS = {}
+
+
 class Zone:
     def __init__(self, sink: str, rtsp_port: int, udp_base: int,
                  pa_sink: str = None, display_name: str = None):
@@ -336,12 +463,20 @@ class Zone:
         self.udp_base = udp_base
         self.config_file = CONFIG_DIR / f"{sink}-ap2.conf"
         self.custom_file = CONFIG_DIR / f"{sink}-ap2.custom"
+        # Named after the zone's AirPlay name (set in start(), once any custom
+        # name is known), so the logs folder reads like the zone list.
         self.log_file = LOG_DIR / f"{sink}-ap2.log"
         self.proc = None
         self.started_at = 0.0
         self.failures = 0
         self.dead_noted = False
         self.next_restart_at = 0.0
+        self.log_pos = 0
+        self.playing = False
+        self.stats_seen = False        # statistics are on for this zone
+        self.anchors_seen = False      # pause/play are logged (-vv)
+        self.last_progress = 0.0
+        self.last_stall_restart = 0.0
 
     def _ensure_custom_file(self):
         # Per-zone user overrides, spliced into the general block via
@@ -404,7 +539,7 @@ pulseaudio :
   sink = "{self.pa_sink}";
   application_name = "Shairport Sync";
 }};
-""")
+{mqtt_zone.mqtt_block(self.display_name)}""")
 
     def start(self, fresh: bool = True):
         """fresh=True truncates the zone log (a new session of the zone);
@@ -412,7 +547,27 @@ pulseaudio :
         restart that follows it."""
         self._ensure_custom_file()
         self._write_config()
+        mqtt_zone.publish_discovery(self.display_name)
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", self.display_name).strip("_") or self.sink
+        log_file = LOG_DIR / f"{stem}-ap2.log"
+        if LOG_OWNERS.get(log_file, self.sink) != self.sink:   # same AirPlay name twice
+            log_file = LOG_DIR / f"{stem}__{self.sink}-ap2.log"
+        if log_file != self.log_file or LOG_OWNERS.get(log_file) != self.sink:
+            # First start, or the zone was renamed: drop its log under the
+            # old name, and the one under its sink name from older versions,
+            # unless another zone uses that file now.
+            for old in {self.log_file, LOG_DIR / f"{self.sink}-ap2.log"} - {log_file}:
+                if LOG_OWNERS.get(old, self.sink) == self.sink:
+                    LOG_OWNERS.pop(old, None)
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+            LOG_OWNERS[log_file] = self.sink
+            if log_file != self.log_file:
+                fresh = True
+            self.log_file = log_file
         if fresh:
             open(self.log_file, "wb").close()
         with open(self.log_file, "ab") as fh:
@@ -425,6 +580,11 @@ pulseaudio :
                 stdout=fh, stderr=subprocess.STDOUT)
         self.started_at = time.time()
         self.dead_noted = False
+        try:
+            self.log_pos = self.log_file.stat().st_size
+        except OSError:
+            self.log_pos = 0
+        self.playing, self.stats_seen, self.anchors_seen = False, False, False
         log.info("Started zone '%s' (sink %s, port %d, udp %d, pid %d)",
                  self.display_name, self.pa_sink, self.rtsp_port, self.udp_base, self.proc.pid)
 
@@ -448,9 +608,57 @@ pulseaudio :
         self.terminate()
         self.wait_or_kill(time.time() + STOP_GRACE_SECONDS)
 
+    def _stalled(self, now: float) -> bool:
+        """Reads what the zone logged since the last check and says whether
+        it is stuck in a session (see STALL_SECONDS)."""
+        try:
+            with open(self.log_file, "rb") as f:
+                size = f.seek(0, 2)
+                if self.log_pos > size:
+                    self.log_pos = 0
+                start = max(self.log_pos, size - 4 * 1024 * 1024)
+                f.seek(start)
+                new = f.read(size - start)
+                self.log_pos = size
+        except OSError:
+            return False
+        for line in new.splitlines():
+            if PLAY_START_RE.search(line):
+                self.playing, self.last_progress = True, now
+            elif PLAY_STOP_RE.search(line):
+                self.playing = False
+            elif PAUSE_RE.search(line):
+                self.anchors_seen, self.playing = True, False
+            elif RESUME_RE.search(line):
+                self.anchors_seen, self.playing, self.last_progress = True, True, now
+            elif STATS_RE.search(line):
+                self.stats_seen, self.last_progress = True, now
+        return (self.playing and self.stats_seen and self.anchors_seen
+                and now - self.last_progress > STALL_SECONDS
+                and now - self.last_stall_restart > STALL_RESTART_GAP_SECONDS)
+
+    def restart(self, why: str):
+        log.info("Restarting zone '%s' (%s)", self.display_name, why)
+        self.stop()
+        try:
+            with open(self.log_file, "ab") as fh:
+                fh.write(f"{time.strftime('%a %b %d %H:%M:%S %Z %Y')} - restarting: {why}\n".encode())
+        except OSError:
+            pass
+        self.start(fresh=False)
+
     def supervise(self, now: float):
         p = self.proc
         if p is None:
+            return
+        if trim_log(self.log_file):
+            log.info("Trimmed the log of '%s' (over %d MB)", self.display_name,
+                     LOG_MAX_BYTES // 1048576)
+            self.log_pos = 0
+        if p.poll() is None and self._stalled(now):
+            self.last_stall_restart = now
+            self.restart(f"stalled: playing, but no statistics for {STALL_SECONDS} s "
+                         "(audio arriving but not played)")
             return
         if p.poll() is None:
             if now - self.started_at > HEALTHY_AFTER_SECONDS:
@@ -480,6 +688,9 @@ class Manager:
         self.last_sink_event = 0.0
         self.pactl_subscribe = None
         self.pulse_restarted = False   # set when the PulseAudio connection dropped
+        self.prev_sinks = None         # every sink name at the last combine check
+        self.prev_cards = None         # card output sinks at the last card check
+        self.options_mtime = None      # options.json mtime at the last supervise tick
 
     def _udp_base_for(self, sink: str) -> int:
         if sink not in self.udp_bases:
@@ -535,8 +746,10 @@ class Manager:
         if names is None:
             return
         desired = self._desired(names)
-        add = [s for s in desired if s not in self.zones]
-        remove = [s for s in self.zones if s not in desired]
+        off = disabled_zones()
+        running = [s for s in desired if s not in off]
+        add = [s for s in running if s not in self.zones]
+        remove = [s for s in self.zones if s not in running]
 
         if self.pulse_restarted:
             self.pulse_restarted = False
@@ -548,15 +761,26 @@ class Manager:
                     self.zones.pop(s).stop()
                 self.stop_event.wait(2)   # let PulseAudio finish loading its cards
                 bounce_and_recreate_remaps(desired)
+                # Combine sinks (and remap sinks this add-on manages but the
+                # recreate above didn't see) come back from the options.
+                run_remap_sinks()
+                self.prev_sinks = None
                 names = list_remap_sinks() or names
                 desired = self._desired(names)
-                add = [s for s in desired if s not in self.zones]
+                add = [s for s in desired if s not in self.zones and s not in off]
                 remove = []
+
+        if self.booted:
+            self._check_cards()
+            self._check_combines()
 
         if not self.booted:
             self.booted = True
             if not desired:
                 log.warning("No remap or Bluetooth sinks found at startup. Watching for new ones.")
+            skipped = [s for s in desired if s in off]
+            if skipped:
+                log.info("Zone(s) switched off, not starting: %s", ", ".join(skipped))
             for s in add:
                 self._start_zone(s)
             log.info("Started %d zone(s). Supervising.", len(self.zones))
@@ -568,14 +792,97 @@ class Manager:
         log.info("Sink set changed: starting %s, stopping %s", add or "nothing", remove or "nothing")
         for s in remove:
             self.zones.pop(s).stop()
-            log.info("Stopped zone for '%s' (sink is gone; its port stays reserved)", s)
+            if s in off:
+                log.info("Stopped zone for '%s' (switched off; its sink and port stay)", s)
+            else:
+                log.info("Stopped zone for '%s' (sink is gone; its port stays reserved)", s)
         for s in add:
             self._start_zone(s)
 
+    def _check_cards(self):
+        """A sound card output that appears (a USB adapter plugged in, a
+        card profile switched back): remap_sinks.py --load sets its volume
+        and loads the remap sinks that were waiting for it."""
+        sinks = all_sink_names()
+        if sinks is None:
+            return
+        cards = {n for n in sinks if n.startswith("alsa_output.")}
+        try:
+            # The web panel is switching a card profile (or just did): it
+            # saves the options and runs --load itself. Running --load now,
+            # from the old options, would switch the profile back. Check
+            # again once the panel is done (prev_cards is left as it was).
+            if time.time() - float(PANEL_BUSY_FILE.read_text()) < 20:
+                return
+        except (OSError, ValueError):
+            pass
+        prev, self.prev_cards = self.prev_cards, cards
+        if prev is None or not (cards - prev):
+            return
+        log.info("Sound card output(s) appeared: %s", ", ".join(sorted(cards - prev)))
+        run_remap_sinks()
+
+    def _check_combines(self):
+        """Loads a combine sink whose members have all appeared, or reloads
+        one a member of which came back (e.g. a Bluetooth speaker turned on):
+        PulseAudio drops a member that goes away and doesn't take it back.
+        remap_sinks.py does the work; its new sink is then picked up here as
+        a zone like any other."""
+        wanted = wanted_combines()
+        sinks = all_sink_names() if wanted else None
+        if sinks is None:
+            self.prev_sinks = None
+            return
+        prev, self.prev_sinks = self.prev_sinks, sinks
+        if prev is None:
+            return
+        appeared = sinks - prev
+        todo = [n for n, members in wanted
+                if all(m in sinks for m in members) and (n not in sinks or appeared & set(members))]
+        if not todo:
+            return
+        # remap_sinks.py already reloads a combine sink when it reloads one
+        # of its members (rename, profile switch); skip right after that.
+        try:
+            if time.time() - COMBINE_STATE_FILE.stat().st_mtime < 15:
+                return
+        except OSError:
+            pass
+        log.info("Combine sink(s) %s: all members present again; (re)loading", ", ".join(todo))
+        run_remap_sinks("--reload-combine", ",".join(todo))
+
+    def _restart_requests(self):
+        try:
+            reqs = sorted(RESTART_DIR.iterdir())
+        except OSError:
+            return
+        for f in reqs:
+            try:
+                key = f.read_text().strip()
+                f.unlink()
+            except OSError:
+                continue
+            zone = self.zones.get(key)
+            if zone is None:
+                log.warning("Restart asked for zone %r, which isn't running", key)
+            else:
+                zone.restart("asked in the web panel")
+
     def supervise(self):
         now = time.time()
+        self._restart_requests()
         for zone in self.zones.values():
             zone.supervise(now)
+        # The web panel saves options (e.g. a zone switched off or on) while
+        # we run; reconcile right away when they change.
+        try:
+            mtime = OPTIONS_FILE.stat().st_mtime
+        except OSError:
+            mtime = None
+        if self.options_mtime is not None and mtime != self.options_mtime:
+            self.last_sink_event = 0.0
+            self.change_event.set()
+        self.options_mtime = mtime
 
     # -- pactl subscribe watcher ----------------------------------------
     def _watch_events(self):

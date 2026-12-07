@@ -39,6 +39,9 @@ echo "# AirPlay 2 services generated on $(date)" > "$log_file"
 mkdir -p /config/shairport-sync/logs /config/cast-bridge/logs
 : > /config/shairport-sync/logs/sink_zone_manager.log
 : > /config/cast-bridge/logs/cast_bridge_manager.log
+mkdir -p /config/ap1-bridge && : > /config/ap1-bridge/ap1_bridge_manager.log
+mkdir -p /config/line-in && : > /config/line-in/linein.log
+: > /config/shairport-sync/logs/web_panel.log
 
 BASE_DIR="/etc/s6-overlay/s6-rc.d"
 CONTENTS_DIR="${BASE_DIR}/user/contents.d"
@@ -76,9 +79,12 @@ fi
 # A macvlan's parent host cannot reach the macvlan itself, so a second
 # macvlan ("ap2shim") with its own IP is added on the HOST side plus a /32
 # route, so MA on this same host can reach the zones and hear their mDNS.
-# The shim lives in the host namespace and survives addon restarts; it is
-# deleted and recreated here every start (and stays until reboot if the
-# addon is uninstalled).
+# The shim lives in the host namespace and survives addon restarts. It is
+# kept and reused when it is still right (same parent, same address): Music
+# Assistant's mDNS (zeroconf) binds a socket to it, and a recreated shim
+# leaves that socket dead ("No such device"), so MA would stop finding the
+# zones until MA itself is restarted. It stays until reboot if the addon is
+# uninstalled.
 #
 # Any failure cleans up and falls back to the normal host-network mode.
 NETNS_EXEC=""
@@ -91,39 +97,85 @@ if [ -n "$AP2_IP" ]; then
     AP2_SHIM_IP="$(jq -r '.ap2_shim_ip // empty' "$AP2_OPTS")"
     AP2_PARENT="${AIRPLAY_INTERFACE}"
 
+    # Namespace and ap2mv only; the shim is kept (see above).
     ap2_cleanup() {
         ip netns del "$AP2_NS" 2>/dev/null
         ip link del ap2mv 2>/dev/null
+    }
+    ap2_cleanup_all() {
+        ap2_cleanup
         ip link del ap2shim 2>/dev/null
+    }
+
+    # Reuse an existing ap2shim on the right parent; otherwise (re)create it.
+    ap2_shim() {
+        if ip link show ap2shim >/dev/null 2>&1; then
+            if ip -o link show ap2shim | grep -q "ap2shim@${AP2_PARENT}:"; then
+                echo "ap2: reusing shim ap2shim"
+            else
+                echo "ap2: shim ap2shim is on another parent; recreating it"
+                ip link del ap2shim 2>/dev/null
+            fi
+        fi
+        if ! ip link show ap2shim >/dev/null 2>&1; then
+            ip link add ap2shim link "$AP2_PARENT" type macvlan mode bridge || { echo "ap2: creating shim macvlan ap2shim failed"; return 1; }
+        fi
+        # Exactly the configured address, nothing stale.
+        ip -4 -o addr show dev ap2shim | awk '{print $4}' | while read -r a; do
+            [ "$a" = "${AP2_SHIM_IP%/*}/32" ] || ip addr del "$a" dev ap2shim
+        done
+        ip addr replace "${AP2_SHIM_IP%/*}/32" dev ap2shim || { echo "ap2: adding the shim address failed"; return 1; }
+        ip link set ap2shim up || { echo "ap2: setting ap2shim up failed"; return 1; }
     }
 
     ap2_setup() {
         [ -n "$AP2_PARENT" ] || { echo "ap2: no parent interface detected"; return 1; }
         ip netns list >/dev/null 2>&1 || { echo "ap2: 'ip' has no netns support (busybox ip? install iproute2)"; return 1; }
         ap2_cleanup
-        ip netns add "$AP2_NS" || return 1
+        ip netns add "$AP2_NS" || { echo "ap2: 'ip netns add $AP2_NS' failed"; return 1; }
+        # The previous run's ap2mv (same MAC) can outlive its namespace for a
+        # few seconds after a restart, while the kernel tears that namespace
+        # down; until then the MAC is "in use" (EADDRINUSE). Wait for it.
+        tries=0
         # shellcheck disable=SC2086
-        ip link add ap2mv link "$AP2_PARENT" ${AP2_MAC:+address $AP2_MAC} type macvlan mode bridge || return 1
-        ip link set ap2mv netns "$AP2_NS" || return 1
-        ip -n "$AP2_NS" link set lo up || return 1
-        ip -n "$AP2_NS" link set ap2mv up || return 1
-        ip -n "$AP2_NS" addr add "$AP2_IP" dev ap2mv || return 1
+        until ip link add ap2mv link "$AP2_PARENT" ${AP2_MAC:+address $AP2_MAC} type macvlan mode bridge; do
+            tries=$((tries + 1))
+            if [ "$tries" -ge 5 ]; then
+                echo "ap2: creating macvlan ap2mv on ${AP2_PARENT}${AP2_MAC:+ with MAC $AP2_MAC} failed 5 times"
+                return 1
+            fi
+            echo "ap2: macvlan ap2mv not created yet (attempt ${tries}); retrying in 2 s"
+            sleep 2
+        done
+        [ "$tries" -gt 0 ] && echo "ap2: macvlan ap2mv created after $((tries * 2)) s"
+        ip link set ap2mv netns "$AP2_NS" || { echo "ap2: moving ap2mv into the namespace failed"; return 1; }
+        ip -n "$AP2_NS" link set lo up || { echo "ap2: setting lo up in the namespace failed"; return 1; }
+        if ! up_err="$(ip -n "$AP2_NS" link set ap2mv up 2>&1)"; then
+            echo "ap2: setting ap2mv up failed: ${up_err}"
+            case "$up_err" in
+                *"in use"*)
+                    echo "ap2: another network interface on ${AP2_PARENT} is already up with MAC ${AP2_MAC:-(random)} --" \
+                         "is a second copy of this add-on (or another add-on) running with the same ap2_mac / ap2_ip?" \
+                         "Stop it, or give each copy its own ap2_mac and ap2_ip." ;;
+            esac
+            return 1
+        fi
+        ip -n "$AP2_NS" addr add "$AP2_IP" dev ap2mv || { echo "ap2: adding $AP2_IP to ap2mv failed"; return 1; }
         if [ -n "$AP2_GW" ]; then
-            ip -n "$AP2_NS" route add default via "$AP2_GW" || return 1
+            ip -n "$AP2_NS" route add default via "$AP2_GW" || { echo "ap2: adding the default route failed"; return 1; }
         fi
         if [ -n "$AP2_SHIM_IP" ]; then
-            ip link add ap2shim link "$AP2_PARENT" type macvlan mode bridge || return 1
-            ip addr add "${AP2_SHIM_IP%/*}/32" dev ap2shim || return 1
-            ip link set ap2shim up || return 1
+            ap2_shim || return 1
             # Send to the zones FROM the host's real IP (not the shim's), so
             # the PTP/RTSP source matches the timing-peer IP cliairplay
             # advertises; and route replies to the host IP back via the shim,
             # since the macvlan parent can't receive frames from ap2mv.
             AP2_HOST_IP="$(ip -4 -o addr show dev "$AP2_PARENT" | awk '{print $4}' | cut -d/ -f1 | head -n1)"
             [ -n "$AP2_HOST_IP" ] || { echo "ap2: could not read host IP on ${AP2_PARENT}"; return 1; }
-            ip route replace "${AP2_IP%/*}/32" dev ap2shim src "$AP2_HOST_IP" || return 1
-            ip -n "$AP2_NS" route add "${AP2_HOST_IP}/32" via "${AP2_SHIM_IP%/*}" dev ap2mv || return 1
+            ip route replace "${AP2_IP%/*}/32" dev ap2shim src "$AP2_HOST_IP" || { echo "ap2: adding the host route via the shim failed"; return 1; }
+            ip -n "$AP2_NS" route add "${AP2_HOST_IP}/32" via "${AP2_SHIM_IP%/*}" dev ap2mv || { echo "ap2: adding the namespace route to the host failed"; return 1; }
         else
+            ip link del ap2shim 2>/dev/null
             echo "ap2: WARNING no ap2_shim_ip set -- Music Assistant on this host will NOT be able to reach ${AP2_IP%/*}"
         fi
         echo "ap2: netns ${AP2_NS} up -- ${AP2_IP} on ap2mv (parent ${AP2_PARENT}), shim ${AP2_SHIM_IP:-none}, host ${AP2_HOST_IP:-n/a}"
@@ -131,19 +183,56 @@ if [ -n "$AP2_IP" ]; then
         ip -n "$AP2_NS" route
     }
 
-    if ap2_setup >> "$log_file" 2>&1; then
+    # Right after a restart the previous run's interfaces and namespace can
+    # still be on their way out for a few seconds (seen as "RTNETLINK
+    # answers: Address in use" here, while the same commands work by hand a
+    # minute later). Run the whole setup again a few times before giving up.
+    ap2_ok=0
+    for ap2_try in 1 2 3 4 5 6; do
+        if ap2_setup >> "$log_file" 2>&1; then
+            ap2_ok=1
+            break
+        fi
+        echo "ap2: setup attempt ${ap2_try} failed; cleaning up and retrying in 5 s" >> "$log_file"
+        ap2_cleanup
+        sleep 5
+    done
+    if [ "$ap2_ok" = 1 ]; then
         NETNS_EXEC="ip netns exec ${AP2_NS} "
         AIRPLAY_INTERFACE=ap2mv
     else
         echo "ap2: setup FAILED -- falling back to host network mode (see errors above)" >> "$log_file"
-        ap2_cleanup
+        ap2_cleanup_all
     fi
+else
+    # ap2_ip unset (host network mode): drop a shim kept from earlier runs.
+    ip link del ap2shim 2>/dev/null
 fi
 
 if [ -n "${AIRPLAY_INTERFACE}" ]; then
     AIRPLAY_INTERFACE_EXPORT="export AIRPLAY_INTERFACE=\"${AIRPLAY_INTERFACE}\""
 else
     AIRPLAY_INTERFACE_EXPORT=""
+fi
+
+# MQTT for Home Assistant (mqtt_zone.py): the zone managers' run scripts ask
+# the Supervisor for the Mosquitto broker when they start, here on the host
+# side, before exec'ing into the namespace (which can't reach the
+# Supervisor). In the namespace the zones reach the broker through the host's
+# LAN address, where Mosquitto publishes its port, not by its internal name.
+# Unless the mqtt option is off; no broker installed = no MQTT, as before.
+MQTT_EXPORT='if ! bashio::config.false mqtt && bashio::services.available mqtt; then
+    export AP2_MQTT_HOST="$(bashio::services mqtt host)"
+    export AP2_MQTT_PORT="$(bashio::services mqtt port)"
+    export AP2_MQTT_USER="$(bashio::services mqtt username)"
+    export AP2_MQTT_PASSWORD="$(bashio::services mqtt password)"
+fi
+# ha_package.py: Home Assistant package per zone, or none (and no folder left behind)
+if bashio::config.true ha_package; then export AP2_HA_PACKAGE=1
+else rm -rf /homeassistant/packages/airplay2_zones; fi'
+if [ -n "${NETNS_EXEC}" ] && [ -n "${AP2_HOST_IP}" ]; then
+    MQTT_EXPORT="${MQTT_EXPORT}
+if [ -n \"\${AP2_MQTT_HOST:-}\" ]; then export AP2_MQTT_HOST=\"${AP2_HOST_IP}\"; fi"
 fi
 
 # --- Bounce master sinks & recreate remap sinks before generating zone services ----------------
@@ -319,6 +408,20 @@ while read -r remap_sink; do
     pactl load-module module-remap-sink $remap_args >> "$log_file" 2>&1
 done < <(pactl list sinks short | awk '/module-remap-sink/ {print $2}')
 
+# --- remap_sinks option: make PulseAudio match it ------------------------
+# Loads configured remap sinks that are missing, reloads ones whose entry
+# changed, and unloads ones this add-on loaded whose entry was removed
+# (tracked in /config/remap_sinks_state.json). Sinks it didn't create are
+# never touched, and a sink whose master channels another sink already uses
+# is skipped. Also writes the result to /config/custom.pa as a reference
+# (/addon_configs/<slug>/custom.pa on the host). Runs after the recreate loop above
+# (so it sees the final sink list) and before sink_zone_manager starts (so
+# new sinks get zones on its first scan).
+# --first-run: once per install, see remap_sinks.py (zones become opt-in;
+# a fresh install unloads sinks a previous install left in PulseAudio).
+python3 -I /usr/sbin/remap_sinks.py --first-run --load >> "$log_file" 2>&1 \
+    || echo "remap_sinks.py exited $? (custom.pa not updated)" >> "$log_file"
+
 # --- Sink-backed zones are no longer generated here ---------------------
 # This script used to create one s6 service directory per remap sink. s6-rc
 # compiles its service database once, at container start, so a sink that
@@ -339,6 +442,15 @@ done < <(pactl list sinks short | awk '/module-remap-sink/ {print $2}')
 # starts: the master-sink bounce, remap sink recreate and duplicate
 # cleanup, so the manager always sees remap sinks in their fresh state.
 
+# --- Optional: power-cycle the Bluetooth adapter(s) (bt_reset_on_start) ---
+# Before any zone starts, so Bluetooth zones come up on a freshly reset
+# adapter; the sinks reconnect through their BlueZ client a few seconds later
+# and sink_zone_manager picks them up then.
+if [ "$(jq -r '.bt_reset_on_start // false' /data/options.json 2>/dev/null)" = "true" ]; then
+    python3 /usr/sbin/bt_reset.py >> "$log_file" 2>&1 \
+        || echo "bt_reset_on_start: reset failed, continuing (see above)" >> "$log_file"
+fi
+
 # --- One-time, container-wide services: dbus -> avahi -> nqptp -> castbridge-manager ---
 DBUS_SERVICE="${BASE_DIR}/airplay2-dbus"
 if [ ! -d "$DBUS_SERVICE" ]; then
@@ -346,9 +458,12 @@ if [ ! -d "$DBUS_SERVICE" ]; then
     echo "longrun" > "${DBUS_SERVICE}/type"
     cat > "${DBUS_SERVICE}/run" <<'EOF'
 #!/usr/bin/with-contenv bashio
-mkdir -p /run/dbus
+# Private bus for avahi/shairport-sync at /run/ap2-dbus (DBUS_SYSTEM_BUS_ADDRESS
+# in the Dockerfile points every client here): /run/dbus is the HOST bus,
+# bind-mounted read-only by host_dbus for bt_reset.py.
+mkdir -p /run/ap2-dbus
 [ -f /etc/machine-id ] || dbus-uuidgen > /etc/machine-id
-exec dbus-daemon --system --nofork --nopidfile
+exec dbus-daemon --system --nofork --nopidfile --address=unix:path=/run/ap2-dbus/system_bus_socket
 EOF
     chmod +x "${DBUS_SERVICE}/run"
     touch "${CONTENTS_DIR}/airplay2-dbus"
@@ -386,10 +501,16 @@ if [ ! -d "$AVAHI_SERVICE" ]; then
 # service — which is why previously-stable zones (not just a newly
 # added one) can start cycling through "needs a rename" once a second
 # daemon with the same hostname shows up.
-awk -v iface="${AIRPLAY_INTERFACE}" '
+#
+# In the ap2 namespace, announce IPv4 only (use-ipv6=no). The zones there
+# also get a global IPv6 address from the router, but this host reaches
+# them only over IPv4 through ap2shim, so a sender on this host (MA) that
+# picks the IPv6 address can't connect.
+awk -v iface="${AIRPLAY_INTERFACE}" -v nov6="${NETNS_EXEC:+1}" '
     /^allow-interfaces=/ { next }
     /^host-name=/ { next }
-    /^\[server\]/ { print; if (iface != "") print "allow-interfaces=" iface; print "host-name=airplay2-multiroom"; next }
+    /^use-ipv6=/ { if (nov6) next }
+    /^\[server\]/ { print; if (iface != "") print "allow-interfaces=" iface; print "host-name=airplay2-multiroom"; if (nov6) print "use-ipv6=no"; next }
     { print }
 ' /etc/avahi/avahi-daemon.conf > /tmp/avahi-daemon.conf.new && \
     mv /tmp/avahi-daemon.conf.new /etc/avahi/avahi-daemon.conf
@@ -436,11 +557,48 @@ if [ ! -d "$CASTBRIDGE_MANAGER_SERVICE" ]; then
     cat > "${CASTBRIDGE_MANAGER_SERVICE}/run" <<EOF
 #!/usr/bin/with-contenv bashio
 ${AIRPLAY_INTERFACE_EXPORT}
+${MQTT_EXPORT}
 mkdir -p /config/cast-bridge/logs
 exec ${NETNS_EXEC}python3 /usr/sbin/cast_bridge_manager.py >> /config/cast-bridge/logs/cast_bridge_manager.log 2>&1
 EOF
     chmod +x "${CASTBRIDGE_MANAGER_SERVICE}/run"
     touch "${CONTENTS_DIR}/airplay2-castbridge-manager"
+fi
+
+# AirPlay 2 -> AirPlay 1 bridge manager: one ap1_bridge.py per AirPlay 1
+# device switched on in the web panel (see ap1_bridge_manager.py). In the
+# zones' network namespace, next to nqptp and avahi, like the Cast manager.
+AP1_MANAGER_SERVICE="${BASE_DIR}/airplay2-ap1bridge-manager"
+if [ ! -d "$AP1_MANAGER_SERVICE" ]; then
+    mkdir -p "$AP1_MANAGER_SERVICE" "${AP1_MANAGER_SERVICE}/dependencies.d"
+    echo "longrun" > "${AP1_MANAGER_SERVICE}/type"
+    touch "${AP1_MANAGER_SERVICE}/dependencies.d/airplay2-dbus"
+    touch "${AP1_MANAGER_SERVICE}/dependencies.d/airplay2-avahi"
+    touch "${AP1_MANAGER_SERVICE}/dependencies.d/airplay2-nqptp"
+    cat > "${AP1_MANAGER_SERVICE}/run" <<EOF
+#!/usr/bin/with-contenv bashio
+mkdir -p /config/ap1-bridge
+exec ${NETNS_EXEC}python3 /usr/sbin/ap1_bridge_manager.py >> /config/ap1-bridge/ap1_bridge_manager.log 2>&1
+EOF
+    chmod +x "${AP1_MANAGER_SERVICE}/run"
+    touch "${CONTENTS_DIR}/airplay2-ap1bridge-manager"
+fi
+
+# Line in -> an AirPlay receiver (linein_airplay.py), set up in the web
+# panel's Line in section; idle until switched on there. On the host network
+# (not the zones' namespace), where Music Assistant's own AirPlay Receiver
+# plugin receivers are found and reached.
+LINEIN_SERVICE="${BASE_DIR}/airplay2-linein"
+if [ ! -d "$LINEIN_SERVICE" ]; then
+    mkdir -p "$LINEIN_SERVICE"
+    echo "longrun" > "${LINEIN_SERVICE}/type"
+    cat > "${LINEIN_SERVICE}/run" <<EOF
+#!/usr/bin/with-contenv bashio
+mkdir -p /config/line-in
+exec python3 /usr/sbin/linein_airplay.py --service >> /config/line-in/linein.log 2>&1
+EOF
+    chmod +x "${LINEIN_SERVICE}/run"
+    touch "${CONTENTS_DIR}/airplay2-linein"
 fi
 
 # One manager for every PulseAudio-sink zone (see the comment above).
@@ -456,9 +614,27 @@ if [ ! -d "$SINK_ZONE_MANAGER_SERVICE" ]; then
     cat > "${SINK_ZONE_MANAGER_SERVICE}/run" <<EOF
 #!/usr/bin/with-contenv bashio
 ${AIRPLAY_INTERFACE_EXPORT}
+${MQTT_EXPORT}
 mkdir -p /config/shairport-sync/logs
 exec ${NETNS_EXEC}python3 /usr/sbin/sink_zone_manager.py >> /config/shairport-sync/logs/sink_zone_manager.log 2>&1
 EOF
     chmod +x "${SINK_ZONE_MANAGER_SERVICE}/run"
     touch "${CONTENTS_DIR}/airplay2-sink-zone-manager"
+fi
+
+# Web panel (Ingress). Deliberately NOT under NETNS_EXEC: Ingress connects to
+# the host's address, and the panel only needs the PulseAudio socket, which
+# works from either network namespace. Not run with -I: it imports
+# remap_sinks.py from its own directory.
+WEB_PANEL_SERVICE="${BASE_DIR}/airplay2-web-panel"
+if [ ! -d "$WEB_PANEL_SERVICE" ]; then
+    mkdir -p "$WEB_PANEL_SERVICE"
+    echo "longrun" > "${WEB_PANEL_SERVICE}/type"
+    cat > "${WEB_PANEL_SERVICE}/run" <<'EOF'
+#!/usr/bin/with-contenv bashio
+mkdir -p /config/shairport-sync/logs
+exec python3 /usr/sbin/web_panel.py >> /config/shairport-sync/logs/web_panel.log 2>&1
+EOF
+    chmod +x "${WEB_PANEL_SERVICE}/run"
+    touch "${CONTENTS_DIR}/airplay2-web-panel"
 fi
