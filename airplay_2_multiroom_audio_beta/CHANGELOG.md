@@ -5,6 +5,18 @@ Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed (0.212)
+
+- Cast zones went silent after some hours. shairport-sync keeps a Cast zone's
+  audio pipe open after a session ends, so the bridge took the open pipe for a
+  session still playing: it asked the Cast device to play every 30 s, each try
+  started an ffmpeg that waited 20 s for audio, and each left two file
+  descriptors open. After about 500 tries (some 4 hours) the bridge could not
+  start ffmpeg any more (`OSError: [Errno 24]` in `<zone>-bridge.log`), and no
+  later session on that zone played. The bridge now counts a session as playing
+  only while audio arrives (within the last 5 s), and closes ffmpeg's pipes
+  when a connection ends.
+
 ### Added (0.211)
 
 - Cast zones have a `<zone>-ap2.custom` file too, as stable 2.01 already
