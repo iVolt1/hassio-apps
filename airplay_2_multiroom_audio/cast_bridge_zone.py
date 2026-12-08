@@ -248,6 +248,10 @@ class PcmBroadcast(Broadcast):
         # close it), so after the first session has_writer stays True
         # while nothing plays; `active` is what says a session is on.
         self._last_data = 0.0
+        # Set when audio arrives after a gap, so the watchdog in
+        # CastZoneWorker.run() restarts Cast playback right away instead
+        # of at its next WATCHDOG_INTERVAL_SECONDS check.
+        self.resumed = threading.Event()
 
     @property
     def active(self) -> bool:
@@ -286,6 +290,8 @@ class PcmBroadcast(Broadcast):
                         # next one rather than exiting.
                         log.info("[%s] FIFO writer closed, reopening", self.zone_name)
                         break
+                    if not self.active:
+                        self.resumed.set()
                     self._last_data = time.monotonic()
                     self.publish(chunk)
             finally:
@@ -583,7 +589,10 @@ class CastZoneWorker:
                 # what caused the memory leak this replaced.
                 last_healthy = time.time()
 
-            time.sleep(WATCHDOG_INTERVAL_SECONDS)
+            # Wakes early when audio resumes after a gap (a new session,
+            # or the sender recovering mid-session).
+            self._pcm.resumed.wait(WATCHDOG_INTERVAL_SECONDS)
+            self._pcm.resumed.clear()
 
             has_writer = self._pcm.active
             writer_started = has_writer and not had_writer

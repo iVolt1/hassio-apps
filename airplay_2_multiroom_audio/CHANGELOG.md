@@ -3,6 +3,15 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.02] - 2026-12-08
+
+### Changed
+
+- Cast zones start playing sooner: when audio arrives on a Cast zone, at the
+  start of a session or after a gap in the sender's stream, the bridge starts
+  the Cast device right away instead of at its next 10-second check, so each
+  start and recovery is up to 10 s shorter.
+
 ## [3.01] - 2026-12-08
 
 ### Fixed
