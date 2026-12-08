@@ -3,6 +3,17 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.03] - 2026-12-08
+
+### Changed
+
+- README brought up to date for 3.x: new **Web panel** and **Options**
+  sections, sections on the AirPlay 1 bridge and line in, and corrections
+  where it still described 2.x behaviour (zones now start and stop at runtime
+  without an add-on restart, Bluetooth speakers get a zone of their own
+  without a remap sink, Cast devices are found live, log locations).
+- Add-on description updated.
+
 ## [3.02] - 2026-12-08
 
 ### Changed
