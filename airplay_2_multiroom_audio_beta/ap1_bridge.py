@@ -480,7 +480,8 @@ class Bridge:
         self.quiet_from, self.heard = None, False
         self.state = "playing"
         say(f"started in step: first block plays at {t} (in {lead:.0f} ms)"
-            + (f", sent {self.a.offset:+d} ms early for the device's own delay"
+            + (f", device started {abs(self.a.offset)} ms "
+               f"{'early' if self.a.offset > 0 else 'late'} (offset {self.a.offset:+d} ms)"
                if getattr(self.a, "offset", 0) else ""))
 
     def tick(self):

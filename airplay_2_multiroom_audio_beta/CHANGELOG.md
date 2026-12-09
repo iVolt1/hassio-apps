@@ -22,6 +22,12 @@ Beta synced from stable 3.03 (everything in 3.01–3.03 below), plus:
   a CRC-32, so resynchronising after a bad header no longer relies on the
   magic alone, and a record cut short is treated as a flush and a stop.
 
+### Fixed
+
+- The AirPlay 1 bridge's start message said a negative offset sent the device
+  "-250 ms early"; it now says "250 ms late" (a negative offset starts the
+  device later, a positive one earlier).
+
 ### Removed
 
 - The second shairport-sync build (`shairport-sync-ap1bridge`, mariusdkm's
