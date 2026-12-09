@@ -3,14 +3,97 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.212] - 2026-12-09 (beta)
 
-### Added (0.211)
+Beta synced from stable 3.03 (everything in 3.01–3.03 below), plus:
 
-- Cast zones have a `<zone>-ap2.custom` file too, as stable 2.01 already
-  had: it is included in the zone's `general` block, so settings such as a
-  latency offset work for Cast zones, and `name = "...";` there renames the
-  zone (e.g. `Living_Room` to `Living Room`).
+### Changed
+
+- shairport-sync updated to 5.8.1: development commit bedd89d4, the fix
+  5.8.1 was released for ("Fix over-zealous setup stage checking"); the
+  5.8.1 tag itself still points at the 5.8 commit without it. Since 5.7-dev-125:
+  remote control works for senders whose DACP ID starts with 0, security
+  hardening (tinyhttp and pairing memory limits, SETUP order checks), the
+  AirPlay 2 control receiver stops when a connection ends without a player.
+- The AirPlay 1 bridge reads shairport-sync 5.8's new `blockaudio` backend
+  (the merged form of mikebrady/shairport-sync#2334) instead of the pipe
+  backend of a separate, forked build of that PR. Same timing (each block's
+  play time on CLOCK_MONOTONIC_RAW), new record format: `SSBA` headers with
+  a CRC-32, so resynchronising after a bad header no longer relies on the
+  magic alone, and a record cut short is treated as a flush and a stop.
+
+### Removed
+
+- The second shairport-sync build (`shairport-sync-ap1bridge`, mariusdkm's
+  `ap2/s2-pipe-timing-headers` branch): the bridge runs the same
+  shairport-sync as every zone.
+
+## [3.03] - 2026-12-08
+
+### Changed
+
+- README brought up to date for 3.x: new **Web panel** and **Options**
+  sections, sections on the AirPlay 1 bridge and line in, and corrections
+  where it still described 2.x behaviour (zones now start and stop at runtime
+  without an add-on restart, Bluetooth speakers get a zone of their own
+  without a remap sink, Cast devices are found live, log locations).
+- Add-on description updated.
+
+## [3.02] - 2026-12-08
+
+### Changed
+
+- Cast zones start playing sooner: when audio arrives on a Cast zone, at the
+  start of a session or after a gap in the sender's stream, the bridge starts
+  the Cast device right away instead of at its next 10-second check, so each
+  start and recovery is up to 10 s shorter.
+
+## [3.01] - 2026-12-08
+
+### Fixed
+
+- Cast zones went silent after some hours. shairport-sync keeps a Cast zone's
+  audio pipe open after a session ends, so the bridge took the open pipe for a
+  session still playing: it asked the Cast device to play every 30 s, each try
+  started an ffmpeg that waited 20 s for audio, and each left two file
+  descriptors open. After about 500 tries (some 4 hours) the bridge could not
+  start ffmpeg any more (`OSError: [Errno 24]` in `<zone>-bridge.log`), and no
+  later session on that zone played. The bridge now counts a session as playing
+  only while audio arrives (within the last 5 s), and closes ffmpeg's pipes
+  when a connection ends.
+
+## [3.0] - 2026-12-07
+
+This release brings the beta channel's work since 2.0 (beta 0.114 to 0.209) to
+the stable add-on, which is no longer marked experimental.
+
+Highlights:
+- **Web panel** (sidebar: AirPlay 2 Zones) for creating, renaming and switching
+  remap sinks, combine sinks and zones, per-zone settings, Bluetooth adapter
+  reset, restarting a zone and downloading logs.
+- **MQTT and Home Assistant** (with the Mosquitto add-on): each zone is a device
+  with sensors, a cover art image and buttons, takes remote commands, and
+  publishes the raw metadata Music Assistant reads.
+- **`ha_package` option**: a "<zone> Speaker" media player per zone that
+  controls Music Assistant or the sender (an iPhone, say), whichever is playing.
+- **AirPlay 2 to AirPlay 1 bridge** for AirPlay 1-only devices, kept in sync
+  with the AirPlay 2 zones; **line in** to AirPlay; **combine sinks** and
+  custom channel pairs.
+
+shairport-sync for the zones is built from a fixed commit of its development
+branch (`5.7-dev-125-g6eb119a6`), the one the beta was tested with, instead of
+whatever the branch holds at build time.
+
+Kept from 2.01: Cast zones have a `<zone>-ap2.custom` file too, and a
+`name = "...";` there renames the zone (e.g. `Living_Room` to `Living Room`).
+
+**Moving from the beta add-on:** stop the beta add-on, copy the contents of its
+`addon_configs/<repo>_airplay_2_multiroom_audio_beta/` folder into
+`addon_configs/<repo>_airplay_2_multiroom_audio/`, then start this one, so your
+zones, sinks and panel settings carry over and keep their identity in Music
+Assistant. Don't run both: they advertise the same zones.
+
+The beta's own entries for those releases follow.
 
 ### Added (0.209)
 
@@ -660,34 +743,56 @@ Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
   (`/addon_configs/<slug>/custom.pa`), inside a marked block; text outside the block is
   kept. Remap sinks that are loaded but not in the options are listed there as comments.
   Nothing is loaded into PulseAudio yet; copy the block into the audio plugin's
-  `/data/custom.pa` to make the sinks permanent.
-- A zone's name can be set in its `<zone>-ap2.custom` file with `name = "...";`. It
-  replaces the generated name instead of duplicating it, which shairport-sync rejects
-  as a fatal "duplicate setting name". The name also changes the zone's AirPlay 2
-  device ID, so Music Assistant sees it as a new player.
+
+## [2.0] - 2026-11-02
+
+This release brings the beta channel's work since 1.01 to the stable add-on.
+
+### Added
+- **Own LAN IP for the zones** (`ap2_ip`, `ap2_gateway`, `ap2_mac`, `ap2_shim_ip`).
+  avahi, nqptp and all zones run in a private network namespace on a macvlan with
+  their own address, plus a host-side shim so apps on the host can reach them. This
+  lets Music Assistant on the same host use AirPlay 2 with PTP timing instead of
+  falling back to compatibility mode. If setup fails, the add-on starts on the host's
+  address as before. Requires the new `NET_ADMIN`/`SYS_ADMIN` privileges and runs
+  without AppArmor.
+- **Zones follow PulseAudio while running.** A new zone manager starts and stops zones
+  as remap sinks appear and disappear (event-driven, with a 30 s re-check), restarts a
+  zone's shairport-sync if it exits, and restarts all zones after a PulseAudio restart.
+  Returning zones keep their port and AirPlay 2 device ID.
+- **Bluetooth speakers get a zone automatically**, named after the speaker, when their
+  A2DP sink appears. No remap sink needed; a remap sink on top still takes precedence.
+- **`log_level` option** (`v`, `vv`, `vvv`) for the per-zone shairport-sync logs.
+- **Per-zone rename**: `name = "...";` in a zone's `<zone>-ap2.custom` file replaces the
+  generated name instead of causing a fatal duplicate setting.
+- shairport-sync statistics in each zone log while playing.
+- Option descriptions in the add-on's Configuration tab.
 
 ### Changed
-- On every container start, all generated zone configs (`*-ap2.conf`) and all logs
-  (`*.log` under `/config/shairport-sync/logs` and `/config/cast-bridge/logs`) are
-  deleted. The `*-ap2.custom` overrides, `port_map.txt` and `http_port_map.txt` are kept.
+- **shairport-sync is pinned to the 5.6.2 release** (previously the development
+  branch), built with a compatibility patch for Music Assistant's AirPlay 2 sender:
+  - derives the audio format from the stream SETUP when the sender sends SSRC 0
+    (see mikebrady/shairport-sync#2319);
+  - compares flush sequence numbers in the sender's 16-bit space, so track changes
+    within a session play instead of going silent;
+  - adds ALAC 44.1 kHz/24-bit decoding and resampling.
+  Apple senders are unaffected. The patch is `sps-ssrc0-fallback.patch`.
+- With `ap2_ip` set, the zones are IPv4-only.
+- shairport-sync is built with metadata and MQTT support (not configured by the add-on yet).
+- On every start, generated zone configs (`*-ap2.conf`) and all logs are deleted.
+  `*-ap2.custom` files, `port_map.txt` and `http_port_map.txt` are kept.
 
 ### Fixed
-- Duplicate PulseAudio remap sinks (names ending in `.2`, `.3`) and the duplicate
-  `airplay2-<name>.2` zones they produced. Two overlapping runs of the service
-  generator could reload the same sink name, and PulseAudio silently renamed the loser.
-  - The generator now takes a lock, so overlapping runs wait instead of racing.
-  - A cleanup pass removes duplicates left behind by earlier runs, keeping one module per sink.
-- Zones registering over and over (`AVAHI_CLIENT_S_COLLISION` / "needs a rename") because
-  the add-on's avahi daemon listened on every host interface, including the hassio bridge,
-  docker0 and the veth pairs. It is now restricted to the LAN interface
-  and uses its own mDNS host name, `airplay2-multiroom`. The interface is found from the
-  default route, not hardcoded; `AIRPLAY_INTERFACE` overrides it, and if none is found
-  avahi is left unrestricted.
-- HDMI-backed zones that stayed silent after the receiver or TV was power-cycled. Master
-  sinks are suspended and resumed at startup so PulseAudio reopens the ALSA device.
+- Duplicate PulseAudio remap sinks (names ending `.2`, `.3`) and the duplicate zones
+  they produced: the service generator now takes a lock, and a cleanup pass removes
+  leftovers from earlier runs.
+- Zones re-registering over and over (`AVAHI_CLIENT_S_COLLISION`): avahi is restricted to
+  the LAN interface (from the default route, or `AIRPLAY_INTERFACE`) and uses its own
+  host name, `airplay2-multiroom`.
+- HDMI-backed zones staying silent after the receiver or TV was power-cycled: master
+  sinks are suspended and resumed at startup.
 
-### Documentation
-- Troubleshooting note: another add-on running its own `avahi-daemon` on the same host
-  (for example the Music Assistant Local Audio add-on) makes both daemons collide. Turn the
-  other one off, for Local Audio by setting its `server` option to a plain host or URL
-  instead of `mdns:…`. This add-on should be the only avahi on the host.
+## [1.01] - 2026-10-05
+
+First public release: AirPlay 2 zones for PulseAudio remap sinks and Google Cast
+devices, built on shairport-sync and nqptp.

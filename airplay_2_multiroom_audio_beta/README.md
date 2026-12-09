@@ -6,9 +6,12 @@ This addon merges what used to be two separate things — AirPlay 2 receivers fo
 
 ## What it does
 
-- Scans your system's PulseAudio sinks and creates an [AirPlay 2](https://github.com/mikebrady/shairport-sync) receiver (via `shairport-sync`) for each one, so each physical output (a zone, a room, a card's channel pair) shows up as its own AirPlay 2 speaker.
+- Creates an [AirPlay 2](https://github.com/mikebrady/shairport-sync) receiver (via `shairport-sync`) for each PulseAudio remap sink, so each physical output (a zone, a room, a card's channel pair) shows up as its own AirPlay 2 speaker. The add-on's web panel creates and manages those sinks for you.
+- Gives every connected Bluetooth speaker a zone of its own, named after the speaker.
 - Scans your network for Google Cast devices (speakers, speaker groups/stereo pairs, Cast-enabled soundbars) and creates a matching AirPlay 2 receiver for each one too, relaying the audio through to Cast — so devices that don't natively speak AirPlay 2 still show up as AirPlay 2 speakers.
 - Skips any Cast device that's already advertising its own, real AirPlay 2 receiver (some TVs and soundbars have this built in) — it's detected automatically, not configured by name, so you never end up with two entries for the same physical device.
+- Bridges AirPlay 1-only devices (an older AirPlay speaker or receiver) into AirPlay 2, so they can be grouped and kept in step with the other rooms (see **AirPlay 1 devices** under **Advanced**).
+- Can send the host's line in to an AirPlay receiver whenever there's a signal (see **Line in** under **Advanced**).
 - All AirPlay 2 zones — sink-backed and Cast-backed alike — support AirPlay 2's native multi-room grouping, so you can select several speakers at once from your source device.
 - This addon doesn't limit you to just the zones it creates: any other AirPlay 2 receiver already on your network (a HomePod, a smart TV, a soundbar with AirPlay 2 built in, another addon's receivers) shows up in your source's AirPlay picker right alongside this addon's zones, and can be grouped together with them the same way, since AirPlay 2 multi-room isn't specific to this addon — it's a standard feature of the protocol itself.
 
@@ -18,45 +21,73 @@ This addon merges what used to be two separate things — AirPlay 2 receivers fo
 - `host_network: true` — this addon needs real access to your LAN for AirPlay 2 (mDNS/Bonjour) and Cast device discovery to work.
 - Google Cast devices must be on the same network/VLAN as the Home Assistant host; discovery relies on mDNS, which typically doesn't cross VLANs without an mDNS reflector.
 
+## Web panel
+
+The add-on adds **AirPlay 2 Zones** to Home Assistant's sidebar. It shows every zone and whether it's running, and it's where you set the zones up:
+
+- **Sound cards:** each card's outputs and its PulseAudio remap sinks with their system names. Create a sink on a free channel pair (or one per free pair at once), rename or delete sinks the add-on manages, and adopt sinks made elsewhere (for example by hand or by the Multi-room Audio Controller add-on) so the add-on manages them too. A card's profile, sample rate and format are set here as well.
+- **Zones:** every zone (sound card, Bluetooth, Cast and AirPlay 1 bridge) with a switch to turn it on or off, and per zone its AirPlay name, latency offset and maximum volume. Saving a change restarts only that zone. **Restart** restarts one zone.
+- **Combine sinks:** one sink that plays on two or more other sinks at once, which then becomes a zone of its own.
+- **Bluetooth:** **Reset Bluetooth adapter** power-cycles the host's adapter, for adapters that stay connected but stop passing audio.
+- **Line in:** see **Line in** under **Advanced**.
+- **Download logs** (under **More**): a zip of every log, the panel's settings and a snapshot of PulseAudio, for a bug report.
+
+The panel's settings are kept in `panel-settings.json` in the add-on's config folder.
+
+## Options
+
+On the add-on's **Configuration** tab. Restart the add-on after changing them.
+
+- `log_level` (`v`, `vv` or `vvv`, default `vv`): how much each zone's `shairport-sync` logs.
+- `bt_reset_on_start` (default off): power-cycle the Bluetooth adapter when the add-on starts, before any zone starts. The web panel's button does the same at any time.
+- `mqtt` (default on): publish the zones over MQTT, see **MQTT and Home Assistant**.
+- `ha_package` (default off): a Home Assistant media player per zone, see **One Home Assistant media player per zone**.
+- `ap2_ip`, `ap2_gateway`, `ap2_mac`, `ap2_shim_ip` (optional, empty by default): run the zones on a LAN address of their own, e.g. `192.168.1.60/24`, in a separate network namespace, so their PTP timing (nqptp, UDP 319/320) doesn't clash with Music Assistant's AirPlay sender on the same host. `ap2_gateway` is the LAN's gateway, `ap2_mac` a fixed MAC address for that interface (useful for a DHCP reservation), and `ap2_shim_ip` a second host address through which Music Assistant on this host reaches the zones. Leave them all empty to run on the host's own address.
+
 ## Setting up a new zone
 
-**Sink-backed zones (local sound cards, USB DACs, HDMI, Bluetooth speakers, etc.):** this addon only creates an AirPlay 2 zone for a PulseAudio sink that's a `module-remap-sink` — and it names the zone after that remap sink's own name, so the remap sink's name *is* what shows up in your AirPlay picker. A raw hardware sink on its own (even a plain stereo card with nothing multi-channel about it) won't be picked up until it has a remap sink built on top of it — this applies even when the remap sink would just be a 1:1, all-channels passthrough of the card. A Bluetooth speaker works the same way once it's paired and PulseAudio shows it as a sink; see **Using a Bluetooth speaker as a zone** under **Advanced**.
+**Sound card zones (local sound cards, USB DACs, HDMI, etc.):** this addon creates an AirPlay 2 zone for each PulseAudio sink that's a `module-remap-sink`, and names the zone after that remap sink, so the remap sink's name *is* what shows up in your AirPlay picker. A raw hardware sink on its own (even a plain stereo card) gets no zone until it has a remap sink on top of it, even a 1:1 passthrough of the card. Create the remap sinks in the web panel's **Sound cards** section (see **Web panel**); the zone starts within a few seconds, with no restart. Remap sinks made elsewhere work too, and can be adopted in the panel.
 
-The recommended way to create these remap sinks is with the **Multi-room Audio Controller** addon, rather than creating them by hand with `pactl`. Add or rename a zone there, restart this addon afterward, and it'll pick up the new remap sink and create (or rename) the matching AirPlay 2 zone for it automatically.
+**Bluetooth speakers:** pair and connect the speaker on the host, and it gets a zone automatically, named after the speaker. See **Using a Bluetooth speaker as a zone** under **Advanced**.
 
-**Cast-backed zones (Google/Nest speakers, Cast groups, Cast-enabled soundbars):** nothing to configure — every Cast device found on the network gets its own AirPlay 2 zone automatically, unless it's already got a native AirPlay 2 receiver of its own (see above).
+**Cast-backed zones (Google/Nest speakers, Cast groups, Cast-enabled soundbars):** nothing to configure — every Cast device found on the network gets its own AirPlay 2 zone automatically, unless it's already got a native AirPlay 2 receiver of its own (see above). Devices that appear later are picked up while the add-on runs.
+
+Any zone can be switched off in the web panel's zone list, and back on later.
 
 ## Restarting
 
-Restart this addon whenever you:
-- Add, rename, or remove a PulseAudio remap sink.
-- Add or remove a Google Cast device on your network.
+Zones follow what's there while the add-on runs: a zone starts when its sink appears (a new remap sink, a Bluetooth speaker connecting, a USB DAC plugged in) and stops when it goes, and new Cast devices are picked up as they're found. Changes made in the web panel apply at once.
 
-A restart re-scans both PulseAudio and the network and regenerates the AirPlay 2 zone list to match. Zone names and their AirPlay 2 ports are persisted across restarts, so a zone's identity in your AirPlay picker stays stable — it won't reappear as a "new" device each time.
+Restart the add-on after changing its options, or after editing a zone's `.custom` file by hand (or use the zone's **Restart** in the web panel).
 
-If your AV receiver or a TV was power-cycled or had its HDMI cable unplugged, restarting this addon (or just waiting for its next scheduled restart) will also recover sinks that PulseAudio otherwise leaves silently stuck.
+Zone names and their AirPlay 2 ports are kept across restarts and across a zone stopping and starting, so a zone's identity in your AirPlay picker (and in Music Assistant) stays the same — it won't reappear as a "new" device.
+
+A zone that is receiving audio but has stopped playing it (for example after an AV receiver or TV was power-cycled) is restarted automatically. If one is still silent, restart it from the web panel, or restart the add-on, which also makes PulseAudio reopen the hardware.
 
 ## Troubleshooting
 
-Logs live under `/config/shairport-sync/logs/`:
+The easiest way to collect everything is the web panel's **Download logs**. The logs are in the add-on's config folder (`/config` inside the add-on, `addon_configs/<addon slug>/` on Home Assistant):
 
-- `generate_airplay2_services.log` — what happened on the most recent sink scan/zone generation pass (which sinks were found, which ports were assigned, any sinks that had to be bounced/recreated).
-- `<zone name>-ap2.log` — each zone's own `shairport-sync` (AirPlay 2 receiver) log.
-- `cast_bridge_manager.log` — Cast device discovery and the overall status of each Cast Bridge zone's shairport-sync/relay process pair.
-- `<zone name>-bridge.log` (under `/config/cast-bridge/logs/`) — a Cast-backed zone's own relay log (its connection to the Cast device, playback start/stop).
+- `shairport-sync/logs/generate_airplay2_services.log` — the add-on's start: which sinks were found and which ports were assigned.
+- `shairport-sync/logs/sink_zone_manager.log` — sound card and Bluetooth zones starting, stopping and restarting as sinks come and go.
+- `shairport-sync/logs/<zone name>-ap2.log` — each zone's own `shairport-sync` (AirPlay 2 receiver) log.
+- `shairport-sync/logs/<device name>-ap1.log` — each AirPlay 1 bridge.
+- `shairport-sync/logs/web_panel.log` — the web panel.
+- `cast-bridge/logs/cast_bridge_manager.log` — Cast device discovery and each Cast zone's shairport-sync/relay process pair.
+- `cast-bridge/logs/<zone name>-bridge.log` — a Cast zone's own relay log (its connection to the Cast device, playback start/stop).
+- `line-in/` — the line in service's log and state.
 
 **A zone doesn't show up in your AirPlay picker:**
-- Sink-backed: confirm it's a `module-remap-sink` sink (`pactl list sinks short`) and check `generate_airplay2_services.log` for its name.
+- Sound card: confirm it's a `module-remap-sink` sink (the web panel lists them, or `pactl list sinks short`), that the zone isn't switched off in the panel, and check `sink_zone_manager.log` for its name.
 - Cast-backed: check `cast_bridge_manager.log` for whether it was found on the last scan, and whether it was excluded as already having its own AirPlay 2 receiver.
 
-**No sound from a specific zone, but it shows up fine:** check that zone's own log (`-ap2.log` for sink zones, `-bridge.log` for Cast zones) for connection errors, then restart the addon.
+**No sound from a specific zone, but it shows up fine:** check that zone's own log (`-ap2.log` for sound card and Bluetooth zones, `-bridge.log` as well for Cast zones) for connection errors, then restart the zone from the web panel.
 
 **A zone plays briefly then goes silent, or never recovers after a receiver/TV is power-cycled:** restart the addon — this forces PulseAudio to reopen the underlying hardware device.
 
 ## Known limitations
 
 - The iOS Spotify app's own in-app device picker initially shows these zones as classic AirPlay-1-only, regardless of what they actually support. If you hit this, use iOS's system AirPlay picker instead (tap the AirPlay icon, or the status-bar clock/Dynamic Island while something is playing) to select the zone as full AirPlay 2 at least once — after that first play, Spotify's own picker seems to pick up on its real AirPlay 2 capability and shows it correctly from then on.
-- A brand-new Cast device or a renamed/removed one is only picked up on the next addon restart — there's no live rescanning while it's running.
 - Grouping a Cast-backed zone together with a sink-backed (true AirPlay 2) zone likely won't play in tight sync. Sink-backed zones stay tightly synced with each other because they share AirPlay 2's own timing protocol (PTP, via nqptp) directly. A Cast-backed zone's audio, by contrast, is relayed through to the Cast device rather than played by an AirPlay 2 receiver itself, so it picks up its own separate buffering/latency along the way — it should stay in sync with other Cast-backed zones reasonably well, but not with the sink-backed ones. If you're grouping across both kinds regularly, placing AP2 (sink-backed) speakers and Cast-backed speakers in different, separated areas of the house helps mask any drift between them.
 
 ## Advanced
@@ -76,7 +107,8 @@ Each zone's (sink-backed, Bluetooth or Cast) `shairport-sync` configuration is r
 - `name = "...";` renames the zone. For a Cast zone this replaces the underscored name derived from the Cast device, e.g. `Living_Room` → `Living Room`. A renamed zone gets a new AirPlay 2 device ID, so Music Assistant sees it as a new player.
 - Don't set anything else the addon already writes into `general`: `port`, `interface`, `output_backend`, `udp_port_base`, or `mdns_backend`. A key defined twice stops that zone's `shairport-sync` from starting.
 - A syntax error in the file also stops that one zone from starting. The error appears in `<zone name>-ap2.log`.
-- Restart the addon after editing the file.
+- The web panel's AirPlay name, latency offset and maximum volume for a zone are kept in a managed block of this same file. Edit those in the panel; anything else you add by hand outside that block is left alone.
+- Restart the zone (web panel) or the addon after editing the file by hand.
 
 **Example: compensating for a Bluetooth speaker or a Cast device.** Both add delay of their own that AirPlay 2 doesn't know about, so they play late when grouped with your other rooms. To make one zone play 250 ms early, put this in that zone's `.custom` file and restart:
 
@@ -118,12 +150,11 @@ The files are in `packages/airplay2_zones/`, one per zone. They're rewritten onl
 
 ### Using a Bluetooth speaker as a zone
 
-A Bluetooth speaker can be an AirPlay 2 zone like any other output, as long as PulseAudio sees it as a sink and a remap sink has been built on top of it.
+A Bluetooth speaker becomes an AirPlay 2 zone as soon as PulseAudio sees it as a sink. The zone is named after the speaker (its alias), and no remap sink is needed; if you do put a remap sink on top of it, that remap sink is the zone instead.
 
 1. **Pair and connect the speaker on the host** with `bluetoothctl` (`pair`, `trust`, `connect`). `trust` lets the speaker reconnect on its own after a reboot or power cycle. Pairing keys are stored by BlueZ and survive reboots. See **Pairing walkthrough** below for the full steps.
 2. **Confirm PulseAudio created a sink for it.** `pactl list sinks short | grep bluez` should show something like `bluez_output.AA_BB_CC_DD_EE_FF.1` (PipeWire-pulse) or `bluez_sink.AA_BB_CC_DD_EE_FF.a2dp_sink` (PulseAudio). If the speaker connects but no sink appears, check that its card is on the `a2dp-sink` profile (`pactl list cards short`, then `pactl set-card-profile <card> a2dp-sink`).
-3. **Create a remap sink on top of the Bluetooth sink** in the **Multi-room Audio Controller** addon, exactly as you would for a sound card (see **Setting up a new zone**).
-4. **Restart this addon** with the speaker connected. The zone is built from the remap sink, so it's only generated if the Bluetooth sink and its remap sink exist at that moment.
+3. **The zone starts by itself** within a few seconds and shows up in the web panel, where you can rename it, set its latency offset and maximum volume, or switch it off.
 
 #### Pairing walkthrough
 
@@ -187,11 +218,21 @@ You want `Paired: yes`, `Trusted: yes`, `Connected: yes`, and a `bluez_output...
 
 For more detail on `bluetoothctl` and BlueZ, the Arch Linux wiki's Bluetooth page (https://wiki.archlinux.org/title/Bluetooth) is a good general reference, and `man bluetoothctl` lists every command.
 
-**What happens when the speaker disconnects:** many speakers drop the link after a few minutes of silence, or when powered off or out of range. The Bluetooth sink disappears, and the remap sink built on it goes with it. When the speaker reconnects, the Bluetooth sink returns but the remap sink is not recreated automatically, and the zone's receiver is left pointing at a sink that no longer exists. Reconnect the speaker, make sure its remap sink is back, and restart this addon.
+**What happens when the speaker disconnects:** many speakers drop the link after a few minutes of silence, or when powered off or out of range. The Bluetooth sink disappears and the zone stops. When the speaker reconnects, the zone starts again with the same name and port, so it stays the same player in Music Assistant. If an adapter stays connected but stops passing audio, use **Reset Bluetooth adapter** in the web panel (or the `bt_reset_on_start` option).
 
-**Latency and sync:** Bluetooth (A2DP) adds roughly 100–250 ms of delay that AirPlay 2 doesn't know about, so a Bluetooth zone plays late relative to the other rooms when grouped. Compensate for it with a negative latency offset in the zone's custom configuration (see **Custom `general` configuration per zone**, above). The delay depends on the codec (SBC vs AAC, for example) and can differ slightly between connections, so re-tune if the speaker changes codec or you notice drift after a reconnect.
+**Latency and sync:** Bluetooth (A2DP) adds roughly 100–250 ms of delay that AirPlay 2 doesn't know about, so a Bluetooth zone plays late relative to the other rooms when grouped. Compensate for it with a negative latency offset, in the web panel's zone list or in the zone's custom configuration (see **Custom `general` configuration per zone**, above). The delay depends on the codec (SBC vs AAC, for example) and can differ slightly between connections, so re-tune if the speaker changes codec or you notice drift after a reconnect.
 
 To measure the delay, play a click track (a short, sharp click once per second) to the Bluetooth zone and a non-Bluetooth zone at the same time and record both with your phone, standing about equidistant from the two. Zoom in on one click in an audio editor such as Audacity and measure the gap between the two onsets. Use that gap, as a negative number of seconds, as your starting offset, then re-record and adjust until the clicks merge into one.
+
+### AirPlay 1 devices (AirPlay 2 → AirPlay 1 bridge)
+
+AirPlay 1-only devices can't join an AirPlay 2 group. The add-on lists the AirPlay 1 devices it finds on the network in the web panel's zone list, leaving out any that also have AirPlay 2. Switch one on and the add-on starts an AirPlay 2 receiver for it, named after the device, and relays what it plays to the device over AirPlay 1, timed to stay in step with the AirPlay 2 group it's played in. Track information and artwork are passed on too.
+
+Each bridge has its own settings in the panel: its name, a latency offset, a buffer, and the **AirPlay 1 lead** (how far ahead the device is sent audio). Its log is `shairport-sync/logs/<device name>-ap1.log`. A bridge only holds the device while something plays, so between sessions the device is free for other senders.
+
+### Line in
+
+The web panel's **Line in** section sends the host's default PulseAudio input (the one chosen in Home Assistant's audio settings) to an AirPlay receiver you pick, typically one of Music Assistant's **AirPlay Receiver** plugin receivers, so Music Assistant plays the line in like any other AirPlay source. It sends only while there's a signal: it connects when the input stays above the **threshold** for a moment and disconnects after the **hold** time below it, so the receiver is free in between. A **gain** setting boosts a quiet input, with a limiter so loud passages aren't clipped. The panel shows the input's level and the service's state.
 
 ### Using and synchronizing the zones in Music Assistant
 
