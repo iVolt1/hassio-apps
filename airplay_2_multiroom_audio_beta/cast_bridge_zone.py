@@ -133,6 +133,8 @@ WATCHDOG_INTERVAL_SECONDS = 10
 # stalled and reconnecting (Cast is briefly BUFFERING/IDLE between
 # tracks in normal use, so this needs some slack).
 STALL_TOLERANCE_SECONDS = 30
+# PCM within this long means an AirPlay session is playing on the zone.
+PCM_ACTIVE_SECONDS = 5
 
 
 def local_ip_for_route_to(host: str) -> str:
@@ -241,6 +243,19 @@ class PcmBroadcast(Broadcast):
         # comment for why conflating the two caused a real memory
         # leak in production.
         self.has_writer = False
+        # When PCM last arrived. shairport-sync's pipe backend keeps the
+        # FIFO open between sessions (its stop() deliberately doesn't
+        # close it), so after the first session has_writer stays True
+        # while nothing plays; `active` is what says a session is on.
+        self._last_data = 0.0
+        # Set when audio arrives after a gap, so the watchdog in
+        # CastZoneWorker.run() restarts Cast playback right away instead
+        # of at its next WATCHDOG_INTERVAL_SECONDS check.
+        self.resumed = threading.Event()
+
+    @property
+    def active(self) -> bool:
+        return time.monotonic() - self._last_data < PCM_ACTIVE_SECONDS
 
     def start(self):
         if not os.path.exists(self.fifo_path):
@@ -275,6 +290,9 @@ class PcmBroadcast(Broadcast):
                         # next one rather than exiting.
                         log.info("[%s] FIFO writer closed, reopening", self.zone_name)
                         break
+                    if not self.active:
+                        self.resumed.set()
+                    self._last_data = time.monotonic()
                     self.publish(chunk)
             finally:
                 self.has_writer = False
@@ -391,6 +409,15 @@ def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
                         proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         proc.kill()
+                # Release the pipes now rather than whenever the Popen is
+                # collected: each connection that ended without them
+                # closed kept descriptors until the worker hit EMFILE.
+                feeder.join(timeout=6)
+                for pipe in (proc.stdout, proc.stdin):
+                    try:
+                        pipe.close()
+                    except (OSError, ValueError):
+                        pass
                 log.info("[%s] Cast device disconnected from stream (ffmpeg pid=%s stopped)",
                           zone_name, proc.pid)
 
@@ -562,9 +589,12 @@ class CastZoneWorker:
                 # what caused the memory leak this replaced.
                 last_healthy = time.time()
 
-            time.sleep(WATCHDOG_INTERVAL_SECONDS)
+            # Wakes early when audio resumes after a gap (a new session,
+            # or the sender recovering mid-session).
+            self._pcm.resumed.wait(WATCHDOG_INTERVAL_SECONDS)
+            self._pcm.resumed.clear()
 
-            has_writer = self._pcm.has_writer
+            has_writer = self._pcm.active
             writer_started = has_writer and not had_writer
             had_writer = has_writer
 
