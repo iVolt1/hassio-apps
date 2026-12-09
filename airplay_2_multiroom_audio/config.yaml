@@ -1,5 +1,5 @@
 name: Airplay2 Multiroom Audio
-version: 3.03
+version: 3.04
 slug: airplay_2_multiroom_audio
 description: AirPlay 2 receivers for your sound cards' outputs, Bluetooth speakers and Google Cast devices, with a web panel for the zones, plus an AirPlay 1 bridge and line in.
 arch:

@@ -3,6 +3,39 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.04] - 2026-12-09
+
+Tested as beta 0.212–0.213.
+
+### Changed
+
+- shairport-sync updated to 5.8.1: development commit bedd89d4, the fix
+  5.8.1 was released for ("Fix over-zealous setup stage checking"); the
+  5.8.1 tag itself still points at the 5.8 commit without it. Since 5.7-dev-125:
+  remote control works for senders whose DACP ID starts with 0, security
+  hardening (tinyhttp and pairing memory limits, SETUP order checks), the
+  AirPlay 2 control receiver stops when a connection ends without a player.
+- The AirPlay 1 bridge reads shairport-sync 5.8's new `blockaudio` backend
+  (the merged form of mikebrady/shairport-sync#2334) instead of the pipe
+  backend of a separate, forked build of that PR. Same timing (each block's
+  play time on CLOCK_MONOTONIC_RAW), new record format: `SSBA` headers with
+  a CRC-32, so resynchronising after a bad header no longer relies on the
+  magic alone, and a record cut short is treated as a flush and a stop.
+- Check each AirPlay 1 bridge's latency offset in the web panel after
+  updating: in testing, a bridge that needed -250 ms before is in step at 0.
+
+### Fixed
+
+- The AirPlay 1 bridge's start message said a negative offset sent the device
+  "-250 ms early"; it now says "250 ms late" (a negative offset starts the
+  device later, a positive one earlier).
+
+### Removed
+
+- The second shairport-sync build (`shairport-sync-ap1bridge`, mariusdkm's
+  `ap2/s2-pipe-timing-headers` branch): the bridge runs the same
+  shairport-sync as every zone.
+
 ## [3.03] - 2026-12-08
 
 ### Changed

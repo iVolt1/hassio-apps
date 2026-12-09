@@ -5,10 +5,10 @@
         python3 /usr/sbin/ap1_bridge.py 192.168.1.184 --name "Echo Dot AP2"
     python3 /usr/sbin/ap1_bridge.py "BA 790 TA"          (by AirPlay name)
 
-Starts an AirPlay 2 receiver ("--name") with shairport-sync-ap1bridge, a
-build of mikebrady/shairport-sync#2334 whose pipe output puts a timing
-header in front of every block of audio: the time its first frame must be
-heard (CLOCK_MONOTONIC_RAW, ns). The bridge reads those blocks and feeds
+Starts an AirPlay 2 receiver ("--name") with shairport-sync's blockaudio
+backend (5.8+, "ADVANCED TOPICS/BlockAudio.md"), which puts a header in
+front of every block of audio: its format and the time its first frame must
+be heard (CLOCK_MONOTONIC_RAW, ns). The bridge reads those blocks and feeds
 them to cliairplay --protocol raop for the AirPlay 1 device, and tells
 cliairplay to start the stream at exactly the first block's play time
 (START_UNIX_MS = "the first pending sample is audible at this instant").
@@ -61,13 +61,18 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ap1_test import raop_service, say  # noqa: E402
 
 NETNS = "ap2"
-HEADER = struct.Struct("<IHHIIQII")   # see "ADVANCED TOPICS/PipeOutput.md" in the PR
-MAGIC = 0x48545053                    # "SPTH"
+# blockaudio record header, version 1 (host byte order; little-endian here):
+# magic, version, header_length, payload_length, sequence, header_crc32,
+# flags, reserved, format, rtp, play_time
+HEADER = struct.Struct("<4sHHIIIHHIIQ")
+MAGIC = b"SSBA"
+S16_LE = 3                            # shairport-sync's sample format code
 TIMED, FLUSH, STOP = 1, 2, 4
 RATE, BPF = 44100, 4                  # S16_LE stereo, what cliairplay takes by default
 DEADBAND_MS = 1.0                     # drift corrected a frame at a time beyond this
@@ -475,7 +480,8 @@ class Bridge:
         self.quiet_from, self.heard = None, False
         self.state = "playing"
         say(f"started in step: first block plays at {t} (in {lead:.0f} ms)"
-            + (f", sent {self.a.offset:+d} ms early for the device's own delay"
+            + (f", device started {abs(self.a.offset)} ms "
+               f"{'early' if self.a.offset > 0 else 'late'} (offset {self.a.offset:+d} ms)"
                if getattr(self.a, "offset", 0) else ""))
 
     def tick(self):
@@ -593,6 +599,26 @@ class Bridge:
                             f".{int(at * 1000) % 1000:03d}")
                 self.quiet_from, self.heard = None, True
 
+def header_ok(h):
+    """A blockaudio header: the magic, version 1+ and a matching CRC-32
+    (computed with the CRC field set to 0). The magic alone could be audio."""
+    if len(h) < HEADER.size or h[:4] != MAGIC:
+        return False
+    ver, hlen = struct.unpack_from("<HH", h, 4)
+    if ver < 1 or not HEADER.size <= hlen <= 1024:
+        return False
+    crc = struct.unpack_from("<I", h, 16)[0]
+    return zlib.crc32(h[:16] + b"\0\0\0\0" + h[20:HEADER.size]) == crc if hlen == HEADER.size else True
+
+
+def fmt_rate(fmt):
+    return ((fmt >> 6) & 0x7FFFF) * 2
+
+
+def fmt_channels(fmt):
+    return (fmt >> 25) & 0x7F
+
+
 def read_exact(f, n):
     buf = b""
     while len(buf) < n:
@@ -682,15 +708,14 @@ def main() -> int:
   port = {a.port};
   udp_port_base = {a.udp_base};
   {iface}
-  output_backend = "pipe";
+  output_backend = "blockaudio";
   mdns_backend = "avahi";
   audio_backend_buffer_desired_length_in_seconds = {a.buffer};
   audio_decoded_buffer_desired_length_in_seconds = {a.buffer + 0.5};
 }};
 sessioncontrol = {{ allow_session_interruption = "yes"; }};
-pipe = {{
+blockaudio = {{
   name = "{fifo}";
-  timing_headers = "yes";
   output_rate = {RATE};
   output_format = "S16_LE";
 }};
@@ -700,7 +725,7 @@ metadata = {{
   pipe_name = "{mfifo}";
 }};
 """)
-    sps = subprocess.Popen(["shairport-sync-ap1bridge", "-c", conf] + (["-v"] if a.verbose else []),
+    sps = subprocess.Popen(["shairport-sync", "-c", conf] + (["-v"] if a.verbose else []),
                            stdout=None if a.verbose else subprocess.DEVNULL,
                            stderr=None if a.verbose else subprocess.DEVNULL)
     say(f"AirPlay 2 receiver '{name}' on port {a.port}, bridging to {a.ip}:{raop_port} "
@@ -728,26 +753,37 @@ metadata = {{
                 while True:
                     h = read_exact(f, HEADER.size)
                     if h is None:
-                        break                          # writer closed; reopen
-                    magic, ver, flags, frames, rtp, play_ns, rate, bpf = HEADER.unpack(h)
-                    if magic != MAGIC or ver != 1:
+                        with lock:                     # writer closed mid-record or
+                            bridge.record(FLUSH | STOP, 0, 0, b"")  # between them; reopen
+                        break
+                    if not header_ok(h):
                         say("pipe out of step (bad header); resynchronising")
-                        while True:                     # search for the next magic
+                        while True:                     # search for the next valid header
                             b = read_exact(f, 1)
                             if b is None:
                                 break
                             h = h[1:] + b
-                            if struct.unpack("<I", h[:4])[0] == MAGIC:
+                            if header_ok(h):
                                 break
-                        continue
-                    if frames and (rate != RATE or bpf != BPF):
-                        say(f"unexpected format {rate} Hz, {bpf} bytes/frame; stopping")
+                        if not header_ok(h):
+                            break
+                        with lock:                     # what was lost is treated as a cut
+                            bridge.record(FLUSH | STOP, 0, 0, b"")
+                    (_, _, hlen, plen, seq, _, flags, _, fmt, rtp,
+                     play_ns) = HEADER.unpack(h[:HEADER.size])
+                    if hlen > HEADER.size and read_exact(f, hlen - HEADER.size) is None:
+                        break                           # a later version's extra fields
+                    if plen and (fmt_rate(fmt), fmt_channels(fmt), fmt & 0x3F) != (RATE, 2, S16_LE):
+                        say(f"unexpected format {fmt_rate(fmt)} Hz, {fmt_channels(fmt)} "
+                            f"channels, sample format {fmt & 0x3F}; stopping")
                         return 1
-                    audio = read_exact(f, frames * bpf) if frames else b""
+                    audio = read_exact(f, plen) if plen else b""
                     if audio is None:
+                        with lock:                     # cut short: a flush and a stop
+                            bridge.record(FLUSH | STOP, 0, 0, b"")
                         break
                     with lock:
-                        bridge.record(flags, frames, play_ns, audio)
+                        bridge.record(flags, plen // BPF, play_ns, audio)
     except KeyboardInterrupt:
         pass
     finally:

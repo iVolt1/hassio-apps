@@ -3,6 +3,14 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.213] - 2026-12-09 (beta)
+
+### Fixed
+
+- The AirPlay 1 bridge's start message said a negative offset sent the device
+  "-250 ms early"; it now says "250 ms late" (a negative offset starts the
+  device later, a positive one earlier).
+
 ## [0.212] - 2026-12-09 (beta)
 
 Beta synced from stable 3.03 (everything in 3.01–3.03 below), plus:
