@@ -44,10 +44,11 @@ WORKDIR /tmp
 # buffered AirPlay 2 packets (Music Assistant's cliairplay), take the audio format from
 # the stream SETUP's audioFormat instead. See mikebrady/shairport-sync#2319.
 COPY sps-ssrc0-fallback.patch /tmp/sps-ssrc0-fallback.patch
-# Stable: pinned to the tested development commit (version string
-# 5.7-dev-125-g6eb119a6), so a rebuild can't pull in untested upstream changes.
-# The beta add-on builds the development branch as it is.
-ARG SPS_COMMIT=6eb119a698c85c36145dc7d8fab58ac79a0c4411
+# Pinned to 5.8.1 (bedd89d4, "Fix over-zealous setup stage checking"; the
+# 5.8.1 tag itself still points at the 5.8 commit, without that fix), so a
+# rebuild can't pull in untested upstream changes. Built with the blockaudio
+# backend, which the AirPlay 1 bridge reads.
+ARG SPS_COMMIT=bedd89d4a28759fe690bca5292192d2a774e9b06
 RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
 #RUN git clone --depth 1 --branch 5.6.3 https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
     cd shairport-sync-ap2 && \
@@ -63,38 +64,13 @@ RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2
         --with-airplay-2 \
         --with-pulseaudio \
         --with-pipe \
+        --with-blockaudio \
         --with-metadata \
         --with-mqtt-client \
         CFLAGS="-DCONFIG_FOR_LINUX" && \
     make -j$(nproc) && \
     strip shairport-sync && \
     make install DESTDIR=/tmp/shairport-ap2-install
-
-# A second shairport-sync, used only by the AirPlay 1 bridge: mariusdkm's PR
-# branch adding timing headers to the pipe backend (mikebrady/shairport-sync#2334,
-# not merged yet; the header format may still change). Pinned to a commit. Every
-# other zone keeps using the 5.6.2 build above.
-FROM alpine-builder AS sps-pipe-builder
-ARG SPS_PIPE_REPO=https://github.com/mariusdkm/shairport-sync.git
-ARG SPS_PIPE_COMMIT=ce6ad19ee0976d5e43698d289990aefed226a057
-RUN git clone --branch ap2/s2-pipe-timing-headers ${SPS_PIPE_REPO} shairport-sync-pipe && \
-    cd shairport-sync-pipe && \
-    git checkout ${SPS_PIPE_COMMIT} && \
-    git apply /tmp/sps-ssrc0-fallback.patch && \
-    autoreconf -fi && \
-    ./configure \
-        --prefix=/usr \
-        --sysconfdir=/etc \
-        --with-soxr \
-        --with-avahi \
-        --with-ssl=openssl \
-        --with-airplay-2 \
-        --with-pipe \
-        --with-metadata \
-        CFLAGS="-DCONFIG_FOR_LINUX" && \
-    make -j$(nproc) && \
-    strip shairport-sync && \
-    cp shairport-sync /tmp/shairport-sync-ap1bridge
 
 FROM ghcr.io/home-assistant/base:latest AS base
 # python3/py3-pip/ffmpeg (the real binary, not just ffmpeg-libs) added
@@ -113,7 +89,6 @@ RUN apk add -U -q --no-cache --no-progress \
 COPY --from=nqptp-builder /tmp/nqptp-install/usr/local/bin/nqptp /usr/local/bin/nqptp
 COPY --from=alpine-builder /tmp/shairport-ap2-install/usr/bin/shairport-sync /usr/bin/shairport-sync
 COPY --from=cliairplay-builder /tmp/cliairplay /usr/bin/cliairplay
-COPY --from=sps-pipe-builder /tmp/shairport-sync-ap1bridge /usr/bin/shairport-sync-ap1bridge
 RUN mkdir -p /config/shairport-sync /config/cast-bridge /media/music/castbridge /run/dbus
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 ENV S6_KEEP_ENV=1
