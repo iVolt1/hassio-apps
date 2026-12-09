@@ -21,8 +21,10 @@ Tested as beta 0.212–0.213.
   play time on CLOCK_MONOTONIC_RAW), new record format: `SSBA` headers with
   a CRC-32, so resynchronising after a bad header no longer relies on the
   magic alone, and a record cut short is treated as a flush and a stop.
-- Check each AirPlay 1 bridge's latency offset in the web panel after
-  updating: in testing, a bridge that needed -250 ms before is in step at 0.
+- Check each AirPlay 1 bridge's latency offset and AirPlay 1 lead in the web
+  panel after updating: in testing, a bridge that needed a -250 ms offset
+  before is in step with the AirPlay 2 zones at offset 0 and lead 200 ms,
+  playing from an iPhone and from Music Assistant.
 
 ### Fixed
 
