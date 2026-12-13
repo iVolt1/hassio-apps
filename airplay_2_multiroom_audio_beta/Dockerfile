@@ -27,7 +27,7 @@ COPY cliairplay-raop-lead.patch /tmp/cliairplay-raop-lead.patch
 # which was merged and deleted upstream.
 RUN git clone --depth 1 --branch ${CLIAIRPLAY_REF} https://github.com/music-assistant/airplay-cli.git && \
     cd airplay-cli && \
-    git apply /tmp/cliairplay-raop-lead.patch && \
+    #git apply /tmp/cliairplay-raop-lead.patch && \
     git submodule update --init --depth 1 libraop && \
     git -C libraop submodule update --init --depth 1 && \
     make -j$(nproc) STATIC=1 EXTRA_LDFLAGS=-static VERSION=${CLIAIRPLAY_REF#v} && \
