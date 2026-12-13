@@ -3,6 +3,21 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.215] - 2026-12-13 (beta)
+
+### Changed
+
+- cliairplay is built from the newest airplay-cli release tag (pre-releases
+  skipped), so the AirPlay 1 bridge follows Music Assistant's releases without
+  Dockerfile edits. Its version string is that tag (v0.5.29 today), instead of
+  a fixed label.
+
+### Removed
+
+- The cliairplay RAOP lead patch and the bridge's `CLIAIRPLAY_RAOP_LEAD_MS`
+  variable: stock cliairplay doesn't read it. The panel's AirPlay 1 lead stays,
+  as the bridge's start margin. Tested by ear with lead 200 and offset 0.
+
 ## [0.214] - 2026-12-13 (beta)
 
 ### Changed
