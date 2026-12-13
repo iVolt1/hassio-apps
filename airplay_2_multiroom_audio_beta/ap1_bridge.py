@@ -118,11 +118,8 @@ class Sender:
             # Send from the host's address instead of the zones' own: run
             # cliairplay in PID 1's network namespace (the add-on's host network).
             cmd = ["nsenter", "-t", "1", "-n", "--"] + cmd
-        env = dict(os.environ)
-        if raop_lead:
-            env["CLIAIRPLAY_RAOP_LEAD_MS"] = str(raop_lead)   # patched cliairplay
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, env=env)
+                                     stderr=subprocess.PIPE)
         for s in (self.proc.stdout, self.proc.stderr):
             threading.Thread(target=self._read, args=(s,), daemon=True).start()
         fd = None
@@ -647,8 +644,8 @@ def main() -> int:
                          "(the most lead a start can get; AirPlay 1 devices that report a "
                          "long latency, e.g. TuneAero 2250 ms, may need more)")
     ap.add_argument("--raop-lead", type=int, default=0,
-                    help="ms the AirPlay 1 stream is sent ahead (cliairplay's RAOP lead; "
-                         "default 2000, the device is told this + 250 ms as its latency)")
+                    help="ms a start must be ready ahead of the AirPlay 1 device's own lead "
+                         "(the bridge's start margin; cliairplay's RAOP lead itself is fixed)")
     ap.add_argument("--offset", type=int, default=0,
                     help="ms the device plays late by itself (its own output delay); "
                          "the stream is started that much earlier. Negative: plays early")
