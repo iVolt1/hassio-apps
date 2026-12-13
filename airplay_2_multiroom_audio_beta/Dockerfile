@@ -25,7 +25,8 @@ WORKDIR /tmp
 COPY cliairplay-raop-lead.patch /tmp/cliairplay-raop-lead.patch
 # v0.5.14+ includes the shairport-start-wait branch (airplay-cli #117),
 # which was merged and deleted upstream.
-RUN git clone --depth 1 --branch ${CLIAIRPLAY_REF} https://github.com/music-assistant/airplay-cli.git && \
+RUN git clone https://github.com/music-assistant/airplay-cli.git && \
+#RUN git clone --depth 1 --branch ${CLIAIRPLAY_REF} https://github.com/music-assistant/airplay-cli.git && \
     cd airplay-cli && \
     #git apply /tmp/cliairplay-raop-lead.patch && \
     git submodule update --init --depth 1 libraop && \
