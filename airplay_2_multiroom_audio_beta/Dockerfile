@@ -16,11 +16,12 @@ RUN git clone https://github.com/mikebrady/nqptp.git && \
 # Only libraop's own submodules are needed (its prebuilt targets/), not the
 # OpenSSL/BoringSSL sources nested below them.
 FROM debian:bookworm-slim AS cliairplay-builder
-ARG CLIAIRPLAY_REF=v0.5.16
+ARG CLIAIRPLAY_REF=v0.5.29
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp
-# Patch: CLIAIRPLAY_RAOP_LEAD_MS sets the RAOP lead (fixed 2000 ms upstream).
+# Patch: CLIAIRPLAY_RAOP_LEAD_MS sets the RAOP lead (still fixed at 2000 ms
+# upstream in v0.5.29; its --latency is the AirPlay 2 queue depth, not this).
 COPY cliairplay-raop-lead.patch /tmp/cliairplay-raop-lead.patch
 # v0.5.14+ includes the shairport-start-wait branch (airplay-cli #117),
 # which was merged and deleted upstream.

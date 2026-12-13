@@ -3,6 +3,17 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.214] - 2026-12-13 (beta)
+
+### Changed
+
+- cliairplay (the AirPlay 1 bridge's sender) updated from v0.5.16 to v0.5.29.
+  Fixes for AirPlay 1 speakers include: the first seconds no longer skipped
+  after a seek or next track (#162), speakers that stopped responding to
+  commands during playback (#137), crashes on a long track description (#152)
+  or a refused connection (#130), and the bundled libraop updated (#136).
+  The RAOP lead patch is kept: v0.5.29 still fixes that lead at 2000 ms.
+
 ## [0.213] - 2026-12-09 (beta)
 
 ### Fixed
