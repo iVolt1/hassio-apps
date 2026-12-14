@@ -3,6 +3,19 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.218] - 2026-12-14 (beta)
+
+### Changed
+
+- cliairplay back on the newest airplay-cli release. On 0.217 (v0.5.28,
+  before airplay-cli #162) Office still drifted after a pause/resume, so #162
+  is not the cause; `CLIAIRPLAY_TAG` stays as a build arg (empty = newest).
+- TEMPORARY TEST: the AirPlay 1 bridge closes its connection when a session
+  ends (`--linger 0`) instead of keeping it open for 300 s. Every resume
+  then opens a new connection, like a first start, which always plays in
+  step. If resumes stay in sync, the fix is to reconnect on resume. A resume
+  now joins about 3 s after the other rooms (the new-connection warm-up).
+
 ## [0.217] - 2026-12-14 (beta)
 
 ### Changed

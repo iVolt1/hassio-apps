@@ -29,10 +29,8 @@ WORKDIR /tmp
 # falls out of step after a seek or skip. If a release ever conflicts with the
 # patch, the build stops here.
 COPY cliairplay-raop-lead.patch /tmp/cliairplay-raop-lead.patch
-# TEMPORARY (0.217): pinned to v0.5.28, the release before airplay-cli #162,
-# to test whether #162 puts TuneAero out of step after a pause/resume. Set it
-# back to empty to build the newest release again.
-ARG CLIAIRPLAY_TAG=v0.5.28
+# CLIAIRPLAY_TAG pins a release (e.g. v0.5.28); empty builds the newest one.
+ARG CLIAIRPLAY_TAG=
 RUN git clone https://github.com/music-assistant/airplay-cli.git && \
     cd airplay-cli && \
     TAG=${CLIAIRPLAY_TAG:-$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)} && \
