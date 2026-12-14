@@ -3,6 +3,18 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.217] - 2026-12-14 (beta)
+
+### Changed
+
+- TEMPORARY TEST BUILD: cliairplay pinned to v0.5.28, the release just before
+  airplay-cli #162 ("Fix AirPlay 1 speakers skipping the first seconds after
+  a seek or next track"). v0.5.28 -> v0.5.29 contains only #162. On beta 0.216
+  (v0.5.29) an AirPlay 1 bridge (TuneAero) drifted out of step with an AirPlay
+  2 zone after a pause/resume on a kept-open connection, while stable (v0.5.16)
+  stayed in sync. If this build holds sync, #162 is the cause; the next beta
+  returns to the newest release. The RAOP lead patch still applies.
+
 ## [0.216] - 2026-12-13 (beta)
 
 ### Fixed
