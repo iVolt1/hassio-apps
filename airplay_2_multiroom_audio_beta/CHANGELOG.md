@@ -3,6 +3,25 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.219] - 2026-12-14 (beta)
+
+### Fixed
+
+- AirPlay 1 bridge out of step after a pause/resume: the bridge now closes
+  the AirPlay 1 connection when playback stops (`--linger` defaults to 0,
+  was 300 s), so a resume opens a new connection like a first start. A
+  TuneAero (BA 790 TA) played every restart on a kept-open connection late,
+  whatever the cliairplay version; on a new connection it stays in step
+  through pause, skip and seek. A resume joins about 3 s after the other
+  rooms. The temporary manager override from 0.218 is gone.
+
+### Changed
+
+- AirPlay 1 lead default 600 ms (was 500) for bridges without their own
+  value. On the BA 790 TA (wired) 200 and 400 ms dropped out and 600 ms was
+  clean. Each device may still need its own lead and offset: an Echo Dot
+  over AirPlay 1 had dropouts at 600 ms.
+
 ## [0.218] - 2026-12-14 (beta)
 
 ### Changed

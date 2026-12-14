@@ -653,8 +653,10 @@ def main() -> int:
     ap.add_argument("--offset", type=int, default=0,
                     help="ms the device plays late by itself (its own output delay); "
                          "the stream is started that much earlier. Negative: plays early")
-    ap.add_argument("--linger", type=int, default=300,
-                    help="seconds to keep the AirPlay 1 connection open after a session ends")
+    ap.add_argument("--linger", type=int, default=0,
+                    help="seconds to keep the AirPlay 1 connection open after a session ends. "
+                         "Default 0: close it, so a resume opens a new connection. Some "
+                         "devices (TuneAero) play a restart on a kept-open connection late")
     ap.add_argument("--warmup", type=int, default=3000,
                     help="ms after a new connection before the device joins")
     a = ap.parse_args()

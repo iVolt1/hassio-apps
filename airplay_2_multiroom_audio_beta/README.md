@@ -228,7 +228,7 @@ To measure the delay, play a click track (a short, sharp click once per second) 
 
 AirPlay 1-only devices can't join an AirPlay 2 group. The add-on lists the AirPlay 1 devices it finds on the network in the web panel's zone list, leaving out any that also have AirPlay 2. Switch one on and the add-on starts an AirPlay 2 receiver for it, named after the device, and relays what it plays to the device over AirPlay 1, timed to stay in step with the AirPlay 2 group it's played in. Track information and artwork are passed on too.
 
-Each bridge has its own settings in the panel: its name, a latency offset, a buffer, and the **AirPlay 1 lead** (how far ahead the device is sent audio). Its log is `shairport-sync/logs/<device name>-ap1.log`. A bridge only holds the device while something plays, so between sessions the device is free for other senders.
+Each bridge has its own settings in the panel: its name, a latency offset, a buffer, and the **AirPlay 1 lead** (how far ahead the device is sent audio). Its log is `shairport-sync/logs/<device name>-ap1.log`. A bridge only holds the device while something plays: it closes the connection when playback stops, so between sessions the device is free for other senders, and a resume opens a new connection (it joins the group about 3 s after the other rooms, then plays in step). The AirPlay 1 lead defaults to 600 ms. Each AirPlay 1 device may need its own lead and offset: raise the lead if it drops out, and use the offset if it plays early or late against your other rooms.
 
 ### Line in
 
