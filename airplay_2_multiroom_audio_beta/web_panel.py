@@ -2085,7 +2085,7 @@ def render(st: dict) -> str:
                 f'<div style="flex:0 0 160px"><label>Buffer (s)</label>'
                 f'<input class="pv" data-f="ap1_buffer" inputmode="decimal" value="{e(str(s_.get("buffer", "")))}" placeholder="1.0"></div>'
                 f'<div style="flex:0 0 180px"><label>AirPlay 1 lead (ms)</label>'
-                f'<input class="pv" data-f="ap1_lead" inputmode="numeric" value="{e(str(s_.get("raop_lead", "")))}" placeholder="500"></div>'
+                f'<input class="pv" data-f="ap1_lead" inputmode="numeric" value="{e(str(s_.get("raop_lead", "")))}" placeholder="600"></div>'
                 f'<div style="display:flex;align-items:flex-end"><button class="btn sec sm ahide" type="button" '
                 f'data-key="{e(key)}">Remove bridge</button></div></div>'
                 f'<p class="sub" style="margin:10px 0 0;font-size:12px">These save with Apply and restart the bridge. '

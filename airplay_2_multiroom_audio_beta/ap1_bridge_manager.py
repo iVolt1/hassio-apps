@@ -46,7 +46,7 @@ OPT_IN_FILE = Path(os.environ.get("AP1_OPT_IN_FILE", "/data/zones_opt_in"))
 BRIDGE = "/usr/sbin/ap1_bridge.py"
 PORT_BASE = 5150          # RTSP ports come from the shared port map
 UDP_BASE = 7700           # 10 UDP ports per bridge from here
-DEFAULTS = {"offset": 0, "buffer": 1.0, "raop_lead": 500}
+DEFAULTS = {"offset": 0, "buffer": 1.0, "raop_lead": 600}
 RESTART_DELAY = 10
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [ap1-bridge-manager] %(message)s",
@@ -166,10 +166,7 @@ class Bridge:
                "--raop-port", str(dev["port"]),
                "--raop-lead", str(int(settings.get("raop_lead", DEFAULTS["raop_lead"]))),
                "--buffer", str(float(settings.get("buffer", DEFAULTS["buffer"]))),
-               "--offset", str(int(settings.get("offset", DEFAULTS["offset"]))),
-               # TEMPORARY (0.218): close the AirPlay 1 connection when a session
-               # ends, so a resume opens a new one like a first start does.
-               "--linger", "0"]
+               "--offset", str(int(settings.get("offset", DEFAULTS["offset"])))]
         log.info("starting bridge '%s' -> %s:%s (%s)", self.name, dev["address"], dev["port"],
                  " ".join(cmd[3:]))
         self.logf = open(self.log_path, "a", buffering=1)
