@@ -22,11 +22,19 @@ WORKDIR /tmp
 # Builds the newest airplay-cli release tag (vX.Y.Z, pre-releases skipped), so
 # each rebuild follows Music Assistant's releases with no edits here. The
 # binary's version string is that tag.
+# Patch: CLIAIRPLAY_RAOP_LEAD_MS sets the RAOP lead, which is fixed at 2000 ms
+# upstream. The bridge needs a short lead: TuneAero-type receivers wait their
+# reported latency (lead + 250 ms) after audio arrives, and a start with less
+# lead than that plays late by a different amount each time, so the group
+# falls out of step after a seek or skip. If a release ever conflicts with the
+# patch, the build stops here.
+COPY cliairplay-raop-lead.patch /tmp/cliairplay-raop-lead.patch
 RUN git clone https://github.com/music-assistant/airplay-cli.git && \
     cd airplay-cli && \
     TAG=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1) && \
     echo "airplay-cli release: ${TAG}" && \
     git checkout -q "${TAG}" && \
+    git apply /tmp/cliairplay-raop-lead.patch && \
     git submodule update --init --depth 1 libraop && \
     git -C libraop submodule update --init --depth 1 && \
     make -j$(nproc) STATIC=1 EXTRA_LDFLAGS=-static VERSION=${TAG#v} && \

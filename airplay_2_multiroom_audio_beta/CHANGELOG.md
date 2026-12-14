@@ -3,6 +3,18 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.216] - 2026-12-13 (beta)
+
+### Fixed
+
+- AirPlay 1 bridge out of step after a pause, seek or skip: the RAOP lead
+  patch is back, applied on top of the newest airplay-cli release. Without it
+  cliairplay used its fixed 2000 ms lead ("player latency is 2250 ms"), more
+  than the bridge ever has (about 1 s on a start, about 0.6 s after a flush),
+  so the device started late by a different amount each time and no single
+  offset fitted. With the panel's AirPlay 1 lead (200 ms) the device waits
+  450 ms and every start is on time.
+
 ## [0.215] - 2026-12-13 (beta)
 
 ### Changed
