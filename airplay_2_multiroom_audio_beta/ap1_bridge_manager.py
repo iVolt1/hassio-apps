@@ -166,7 +166,10 @@ class Bridge:
                "--raop-port", str(dev["port"]),
                "--raop-lead", str(int(settings.get("raop_lead", DEFAULTS["raop_lead"]))),
                "--buffer", str(float(settings.get("buffer", DEFAULTS["buffer"]))),
-               "--offset", str(int(settings.get("offset", DEFAULTS["offset"])))]
+               "--offset", str(int(settings.get("offset", DEFAULTS["offset"]))),
+               # TEMPORARY (0.218): close the AirPlay 1 connection when a session
+               # ends, so a resume opens a new one like a first start does.
+               "--linger", "0"]
         log.info("starting bridge '%s' -> %s:%s (%s)", self.name, dev["address"], dev["port"],
                  " ".join(cmd[3:]))
         self.logf = open(self.log_path, "a", buffering=1)

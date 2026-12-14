@@ -372,7 +372,8 @@ class Bridge:
             self.queue.clear()
             if self.sender and self.state == "playing":
                 if flags & STOP:
-                    say(f"session ended: AirPlay 1 connection kept open for {self.a.linger} s")
+                    say(f"session ended: AirPlay 1 connection kept open for {self.a.linger} s"
+                        if self.a.linger else "session ended: closing the AirPlay 1 connection")
                     self.sender.send("ACTION=FLUSH")
                     self.sender.wait("flushed", 5)
                     self.state, self.idle_since = "idle", time.time()
