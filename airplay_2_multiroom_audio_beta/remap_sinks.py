@@ -22,7 +22,10 @@ custom.pa). Sinks made by anything else are left alone. It:
     already used by another sink on the same master, configured or not
   * with --load, first reloads each card in the card_options option with
     those module-alsa-card arguments (e.g. mmap=no tsched=no, the workaround
-    for the Creative X-Fi snd_ctxfi mmap regression), then sets each card in
+    for the Creative X-Fi snd_ctxfi mmap regression), and with tsched=0 each
+    card that plays two or more of the remap sinks unless its card_options
+    set tsched (zones starting together on a card with timer-based
+    scheduling drop the start of the track), then sets each card in
     the card_profiles option to its
     profile (a card's master sink only exists under the right profile), then
     makes PulseAudio match the options (remap sinks, then the combine_sinks
@@ -356,22 +359,68 @@ def alsa_card_modules():
     return out
 
 
+# module-alsa-card boolean arguments, which PulseAudio takes as 1/0, yes/no,
+# true/false or on/off
+BOOL_CARD_KEYS = {"mmap", "tsched", "fixed_latency_range", "ignore_dB", "deferred_volume",
+                  "use_ucm", "avoid_resampling"}
+# A card that plays this many of the add-on's remap sinks gets tsched=0 unless
+# its card_options set tsched. With timer-based scheduling, zones starting
+# together on one card change its latency while they start, and each zone's
+# shairport-sync resyncs and drops the start of the track.
+AUTO_TSCHED_MIN_SINKS = 2
+
+
+def card_value(key: str, value) -> str:
+    """A module-alsa-card argument's value in one spelling, so that
+    tsched=no and tsched=0 compare equal."""
+    v = str(value).strip().strip('"')
+    if key in BOOL_CARD_KEYS:
+        if v.lower() in ("1", "yes", "true", "on"):
+            return "1"
+        if v.lower() in ("0", "no", "false", "off"):
+            return "0"
+    return v
+
+
+def card_of_master(master: str, cards) -> str:
+    """The ALSA card (alsa_card.X) a remap sink's master (alsa_output.X.*)
+    belongs to, among the given card names, or ""."""
+    return next((c for c in cards if c.startswith("alsa_card.")
+                 and master.startswith("alsa_output." + c[len("alsa_card."):] + ".")), "")
+
+
+def auto_tsched_cards(cards) -> dict:
+    """{card: number of remap sinks} for the given cards that play at least
+    AUTO_TSCHED_MIN_SINKS of the add-on's switched-on remap sinks."""
+    counts = {}
+    for e in load_options():
+        if not isinstance(e, dict) or e.get("enabled") is False:
+            continue
+        card = card_of_master(str(e.get("master", "")).strip(), cards)
+        if card:
+            counts[card] = counts.get(card, 0) + 1
+    return {c: n for c, n in counts.items() if n >= AUTO_TSCHED_MIN_SINKS}
+
+
 def apply_card_options() -> None:
     """Reloads each card in the card_options option whose module-alsa-card
     arguments don't already include those options, keeping its current
-    profile. PulseAudio drops the remap sinks on that card with it; they are
-    loaded again further on in this run."""
+    profile. A card that plays AUTO_TSCHED_MIN_SINKS or more remap sinks also
+    gets tsched=0, unless its card_options set tsched. PulseAudio drops the
+    remap sinks on that card with it; they are loaded again further on in
+    this run."""
     try:
         wanted = json.loads(OPTIONS_FILE.read_text()).get("card_options") or []
     except (OSError, ValueError):
         return
     wanted = [e for e in wanted if isinstance(e, dict)] if isinstance(wanted, list) else []
-    if not wanted:
+    if not wanted and not load_options():
         return
     mods = alsa_card_modules()
     if mods is None:
         log("pactl not available; not applying card options")
         return
+    per_card, skipped = {}, set()
     for e in wanted:
         card = str(e.get("card", "")).strip()
         opts = [(m.group(1), m.group(2)) for m in MODARG_RE.finditer(str(e.get("options", "")))]
@@ -379,14 +428,25 @@ def apply_card_options() -> None:
         if bad or not opts:
             log(f"card options: skipping {card}: options must be module-alsa-card settings such as "
                 f"'mmap=no tsched=no' (not allowed: {', '.join(bad) or 'none given'})")
+            skipped.add(card)
             continue
+        per_card[card] = opts
+    auto = {}
+    for card, n in auto_tsched_cards(mods).items():
+        if card in skipped or any(k == "tsched" for k, _ in per_card.get(card, [])):
+            continue
+        per_card.setdefault(card, []).append(("tsched", "0"))
+        auto[card] = n
+    for card, opts in per_card.items():
+        why = (f" (automatic: it plays {auto[card]} zone sinks; set tsched in its card "
+               "options to change it)") if card in auto else ""
         if card not in mods:
             log(f"card options: no card {card} loaded (unplugged or renamed?); skipping")
             continue
         idx, args = mods[card]
-        current = {k: v.strip('"') for k, v in args}
-        if all(current.get(k) == v.strip('"') for k, v in opts):
-            log(f"card options: {card} already has {' '.join(f'{k}={v}' for k, v in opts)}")
+        current = {k: card_value(k, v) for k, v in args}
+        if all(current.get(k) == card_value(k, v) for k, v in opts):
+            log(f"card options: {card} already has {' '.join(f'{k}={v}' for k, v in opts)}{why}")
             continue
         new = dict(args)
         new.update(opts)
@@ -403,7 +463,7 @@ def apply_card_options() -> None:
             pactl("load-module", "module-alsa-card", " ".join(f"{k}={v}" for k, v in args))
         else:
             log(f"card options: reloaded {card} with {' '.join(f'{k}={v}' for k, v in opts)} "
-                f"(module #{out})")
+                f"(module #{out}){why}")
         if profile:
             pactl("set-card-profile", card, profile)
 

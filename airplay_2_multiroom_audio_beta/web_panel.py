@@ -56,8 +56,9 @@ set; that restarts only that zone.
                     those (empty = not set) to a managed block in the zone's
                     <key>-ap2.custom file and restarts that zone's
                     shairport-sync; sink_zone_manager starts it again at once
-  POST /api/card/rate {"card", "rate", "format"}: sets a sound card's sample
-        rate and format ("" = Auto) in card_options and reloads the card now
+  POST /api/card/rate {"card", "rate", "format", "tsched"}: sets a sound card's
+        sample rate, format and timer scheduling ("" = Auto) in card_options
+        and reloads the card now
   POST /api/bt_reset {}: power-cycles the host's Bluetooth adapter(s) through
                     BlueZ on the host bus (bt_reset.py); BlueZ clients then
                     reconnect their sinks
@@ -805,17 +806,25 @@ def card_option(options: dict, card: str, key: str) -> str:
     return ""
 
 
-def set_card_audio(card: str, rate: str, fmt: str) -> list:
-    """Sets a sound card's sample rate and sample format (module-alsa-card
-    rate= / format=, kept in card_options so they are applied at every
-    start) and applies them now: the card is reloaded with its profile, and
-    its zones' sinks are loaded again. "" is Auto: the card is reloaded
-    without that setting."""
-    want = {"rate": str(rate or "").strip(), "format": str(fmt or "").strip()}
+CARD_TSCHED = {"0": "timer scheduling off", "1": "timer scheduling on"}
+
+
+def set_card_audio(card: str, rate: str, fmt: str, tsched: str = "") -> list:
+    """Sets a sound card's sample rate, sample format and timer-based
+    scheduling (module-alsa-card rate= / format= / tsched=, kept in
+    card_options so they are applied at every start) and applies them now:
+    the card is reloaded with its profile, and its zones' sinks are loaded
+    again. "" is Auto: the card is reloaded without that setting, except
+    that Auto timer scheduling is off on a card that plays two or more zone
+    sinks (remap_sinks.AUTO_TSCHED_MIN_SINKS)."""
+    want = {"rate": str(rate or "").strip(), "format": str(fmt or "").strip(),
+            "tsched": str(tsched or "").strip()}
     if want["rate"] and want["rate"] not in CARD_RATES:
         raise ApplyError(f"rate must be one of {', '.join(CARD_RATES)} (or Auto)")
     if want["format"] and want["format"] not in CARD_FORMATS:
         raise ApplyError(f"format must be one of {', '.join(CARD_FORMATS)} (or Auto)")
+    if want["tsched"] and want["tsched"] not in CARD_TSCHED:
+        raise ApplyError("timer scheduling must be 0 (off), 1 (on) or Auto")
     mark_busy()
     mods = rs.alsa_card_modules()
     if mods is None:
@@ -824,16 +833,23 @@ def set_card_audio(card: str, rate: str, fmt: str) -> list:
         raise ApplyError(f"no card {card} loaded; reload the page")
     label = next((c["description"] for c in list_cards() if c["name"] == card), "") or card
 
+    # what the card is loaded with: Auto timer scheduling is off on a card
+    # with two or more zone sinks, as remap_sinks.py loads it at every start
+    load = dict(want)
+    if not load["tsched"] and card in rs.auto_tsched_cards([card]):
+        load["tsched"] = "0"
+
     def desc(w):
         return ", ".join([f"{w['rate']} Hz" if w["rate"] else "default rate",
-                          CARD_FORMATS.get(w["format"], "default format")])
+                          CARD_FORMATS.get(w["format"], "default format"),
+                          CARD_TSCHED.get(w["tsched"], "default timer scheduling")])
     idx, args = mods[card]
     lines = []
     streams = stream_snapshot()
-    current = {k: next((v.strip('"') for a, v in args if a == k), "") for k in want}
-    if current != want:
-        new_args = " ".join([f"{k}={v}" for k, v in args if k not in want]
-                            + [f"{k}={v}" for k, v in want.items() if v])
+    current = {k: next((rs.card_value(k, v) for a, v in args if a == k), "") for k in load}
+    if current != load:
+        new_args = " ".join([f"{k}={v}" for k, v in args if k not in load]
+                            + [f"{k}={v}" for k, v in load.items() if v])
         profile = (rs.card_profiles_now() or {}).get(card, ("", set()))[0]
         ok, out = rs.pactl("unload-module", idx)
         if not ok:
@@ -841,13 +857,13 @@ def set_card_audio(card: str, rate: str, fmt: str) -> list:
         ok, out = rs.pactl("load-module", "module-alsa-card", new_args)
         if not ok:
             rs.pactl("load-module", "module-alsa-card", " ".join(f"{k}={v}" for k, v in args))
-            raise ApplyError(f"{label} didn't load with {desc(want)} ({out}); "
+            raise ApplyError(f"{label} didn't load with {desc(load)} ({out}); "
                              "it was loaded again as it was")
         if profile:
             rs.pactl("set-card-profile", card, profile)
-        lines.append(f"{label}: reloaded with {desc(want)}")
+        lines.append(f"{label}: reloaded with {desc(load)}")
     else:
-        lines.append(f"{label} already has {desc(want)}; saving it")
+        lines.append(f"{label} already has {desc(load)}; saving it")
 
     def edit_options(options):
         out, found = [], False
@@ -865,7 +881,7 @@ def set_card_audio(card: str, rate: str, fmt: str) -> list:
             out.append({"card": card, "options": " ".join(f"{k}={v}" for k, v in want.items() if v)})
         options["card_options"] = out
         return [f"card_options: {label} " + (" ".join(f"{k}={v}" for k, v in want.items() if v)
-                                             or "rate and format removed (Auto)")]
+                                             or "rate, format and timer scheduling set to Auto")]
     try:
         out = lines + change_and_apply(lambda entries, descs: [], edit_options)
         return out + restore_streams(streams)
@@ -1819,7 +1835,7 @@ document.querySelectorAll('button.kswitch').forEach(b => b.addEventListener('cli
   post('api/combine/enabled', {index: Number(b.dataset.index), enabled: b.dataset.on === '1'}, 'kresult')));
 document.querySelectorAll('button.crate').forEach(b => b.addEventListener('click', () => {
   const z = b.closest('.caudio'), v = k => z.querySelector(`select.crate_sel[data-k="${k}"]`).value;
-  post('api/card/rate', {card: b.dataset.card, rate: v('rate'), format: v('format')}, 'cresult');
+  post('api/card/rate', {card: b.dataset.card, rate: v('rate'), format: v('format'), tsched: v('tsched')}, 'cresult');
 }));
 document.querySelectorAll('button.sdelete').forEach(b => b.addEventListener('click', () => {
   if (b.dataset.armed) { post('api/sink/delete', {index: Number(b.dataset.index)}); return; }
@@ -1927,29 +1943,44 @@ def render(st: dict) -> str:
     shown = set()
     sink_specs = {x["name"]: x.get("sample_specification", "") for x in list_sinks() if "name" in x}
     card_opts = load_options()
+    card_mods = rs.alsa_card_modules() or {}
+    auto_tsched = rs.auto_tsched_cards(list(card_mods))
 
     def audio_ctl(card, outputs):
-        """Sample rate / format selects for a sound card (module-alsa-card
-        rate= / format=), with what its output runs at now."""
+        """Sample rate / format / timer scheduling selects for a sound card
+        (module-alsa-card rate= / format= / tsched=), with what its output
+        runs at now."""
         if not card.startswith("alsa_card."):
             return ""
         rate_set, fmt_set = card_option(card_opts, card, "rate"), card_option(card_opts, card, "format")
+        ts_set = rs.card_value("tsched", card_option(card_opts, card, "tsched"))
         spec = next((sink_specs[o] for o in outputs if sink_specs.get(o)), "")
         now_rate = (re.search(r"(\d+)Hz", spec) or [None, ""])[1]
         now_bits = (re.search(r"(\d+)", spec.split()[0]) or [None, ""])[1] if spec else ""
+        ts_now = next((rs.card_value("tsched", v) for k, v in card_mods.get(card, ("", []))[1]
+                       if k == "tsched"), "1" if card in card_mods else "")
         rsel = "".join(f'<option value="{r}"{" selected" if r == rate_set else ""}>{int(r) / 1000:g} kHz</option>'
                        for r in CARD_RATES)
         fsel = "".join(f'<option value="{f}"{" selected" if f == fmt_set else ""}>{lab}</option>'
                        for f, lab in CARD_FORMATS.items())
+        auto_ts = ("Auto timer (off: 2+ zones)" if card in auto_tsched else "Auto timer")
+        tsel = "".join(f'<option value="{v}"{" selected" if v == ts_set else ""}>{lab}</option>'
+                       for v, lab in (("0", "Timer off"), ("1", "Timer on")))
         now = " · ".join(x for x in ((f"{int(now_rate) / 1000:g} kHz" if now_rate else ""),
-                                      (f"{now_bits} bit" if now_bits else "")) if x)
-        return (f'<label class="sub" style="font-size:12px;margin-top:4px">Sample rate and format'
-                + (f' (now {now})' if now else "") + '</label>'
-                f'<div class="caudio" style="display:flex;gap:8px">'
+                                      (f"{now_bits} bit" if now_bits else ""),
+                                      ({"0": "timer off", "1": "timer on"}.get(ts_now, ""))) if x)
+        return ('<label class="sub" style="font-size:12px;margin-top:4px">Sample rate, format and '
+                'timer scheduling' + (f' (now {now})' if now else "") + '</label>'
+                f'<div class="caudio" style="display:flex;gap:8px;flex-wrap:wrap">'
                 f'<select class="crate_sel" data-k="rate" aria-label="Sample rate for {e(card)}" style="flex:1;min-width:0">'
                 f'<option value=""{" selected" if not rate_set else ""}>Auto rate</option>{rsel}</select>'
                 f'<select class="crate_sel" data-k="format" aria-label="Sample format for {e(card)}" style="flex:1;min-width:0">'
                 f'<option value=""{" selected" if not fmt_set else ""}>Auto format</option>{fsel}</select>'
+                f'<select class="crate_sel" data-k="tsched" aria-label="Timer-based scheduling for {e(card)}" '
+                f'title="PulseAudio timer-based scheduling (tsched). Off keeps the card&#39;s latency fixed, '
+                f'so zones that start together on it stay in step. Auto turns it off on a card that '
+                f'plays two or more zones." style="flex:1;min-width:0">'
+                f'<option value=""{" selected" if not ts_set else ""}>{auto_ts}</option>{tsel}</select>'
                 f'<button class="btn sec sm crate" type="button" data-card="{e(card)}" style="margin:0" '
                 f'title="Reloads the card: every zone on it restarts">Set</button></div>')
 
@@ -2312,7 +2343,7 @@ class Handler(BaseHTTPRequestHandler):
                 lines = apply_players(body.get("rows"))
             elif path == "/api/card/rate":
                 lines = set_card_audio(str(body.get("card", "")), str(body.get("rate", "")),
-                                       str(body.get("format", "")))
+                                       str(body.get("format", "")), str(body.get("tsched", "")))
             elif path == "/api/sink/delete":
                 lines = delete_sink(body.get("index"))
             elif path == "/api/combine/enabled":
