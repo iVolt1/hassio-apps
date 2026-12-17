@@ -46,7 +46,7 @@ OPT_IN_FILE = Path(os.environ.get("AP1_OPT_IN_FILE", "/data/zones_opt_in"))
 BRIDGE = "/usr/sbin/ap1_bridge.py"
 PORT_BASE = 5150          # RTSP ports come from the shared port map
 UDP_BASE = 7700           # 10 UDP ports per bridge from here
-DEFAULTS = {"offset": 0, "buffer": 1.0, "raop_lead": 500}
+DEFAULTS = {"offset": 0, "buffer": 1.0, "raop_lead": 600}
 RESTART_DELAY = 10
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [ap1-bridge-manager] %(message)s",

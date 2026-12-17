@@ -3,6 +3,34 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.05] - 2026-12-17
+
+Tested as beta 0.214–0.219.
+
+### Changed
+
+- cliairplay (the AirPlay 1 bridge's sender) is built from the newest
+  airplay-cli release tag (pre-releases skipped) instead of v0.5.16, so the
+  bridge follows Music Assistant's releases without Dockerfile edits; the
+  `CLIAIRPLAY_TAG` build arg pins a release when needed. Since v0.5.16:
+  AirPlay 1 speakers no longer skip the first seconds after a seek or next
+  track (#162), speakers that stopped responding to commands during playback
+  (#137), crashes on a long track description (#152) or a refused connection
+  (#130), and the bundled libraop updated (#136). The RAOP lead patch is still
+  applied, so the panel's AirPlay 1 lead sets the device's lead.
+- AirPlay 1 lead default 600 ms (was 500) for bridges without their own
+  value. Each device may still need its own lead and offset: raise the lead if
+  it drops out.
+
+### Fixed
+
+- AirPlay 1 bridge out of step after a pause/resume: the bridge closes the
+  AirPlay 1 connection when playback stops (`--linger` defaults to 0, was
+  300 s), so a resume opens a new connection like a first start. A TuneAero
+  played every restart on a kept-open connection late; on a new connection it
+  stays in step through pause, skip and seek. A resume joins about 3 s after
+  the other rooms.
+
 ## [3.04] - 2026-12-09
 
 Tested as beta 0.212–0.213.
