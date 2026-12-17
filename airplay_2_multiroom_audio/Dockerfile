@@ -16,20 +16,30 @@ RUN git clone https://github.com/mikebrady/nqptp.git && \
 # Only libraop's own submodules are needed (its prebuilt targets/), not the
 # OpenSSL/BoringSSL sources nested below them.
 FROM debian:bookworm-slim AS cliairplay-builder
-ARG CLIAIRPLAY_REF=v0.5.16
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp
-# Patch: CLIAIRPLAY_RAOP_LEAD_MS sets the RAOP lead (fixed 2000 ms upstream).
+# Builds the newest airplay-cli release tag (vX.Y.Z, pre-releases skipped), so
+# each rebuild follows Music Assistant's releases with no edits here. The
+# binary's version string is that tag.
+# Patch: CLIAIRPLAY_RAOP_LEAD_MS sets the RAOP lead, which is fixed at 2000 ms
+# upstream. The bridge needs a short lead: TuneAero-type receivers wait their
+# reported latency (lead + 250 ms) after audio arrives, and a start with less
+# lead than that plays late by a different amount each time, so the group
+# falls out of step after a seek or skip. If a release ever conflicts with the
+# patch, the build stops here.
 COPY cliairplay-raop-lead.patch /tmp/cliairplay-raop-lead.patch
-# v0.5.14+ includes the shairport-start-wait branch (airplay-cli #117),
-# which was merged and deleted upstream.
-RUN git clone --depth 1 --branch ${CLIAIRPLAY_REF} https://github.com/music-assistant/airplay-cli.git && \
+# CLIAIRPLAY_TAG pins a release (e.g. v0.5.28); empty builds the newest one.
+ARG CLIAIRPLAY_TAG=
+RUN git clone https://github.com/music-assistant/airplay-cli.git && \
     cd airplay-cli && \
+    TAG=${CLIAIRPLAY_TAG:-$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)} && \
+    echo "airplay-cli release: ${TAG}" && \
+    git checkout -q "${TAG}" && \
     git apply /tmp/cliairplay-raop-lead.patch && \
     git submodule update --init --depth 1 libraop && \
     git -C libraop submodule update --init --depth 1 && \
-    make -j$(nproc) STATIC=1 EXTRA_LDFLAGS=-static VERSION=${CLIAIRPLAY_REF#v} && \
+    make -j$(nproc) STATIC=1 EXTRA_LDFLAGS=-static VERSION=${TAG#v} && \
     cp bin/cliairplay-linux-* /tmp/cliairplay && \
     /tmp/cliairplay --check
 
