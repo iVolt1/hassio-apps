@@ -3,6 +3,27 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.221] - 2026-12-17 (beta)
+
+### Fixed
+
+- Zones on one sound card dropping the first second or so of a track when
+  they start together (for example the channel pairs of a multichannel
+  player). With PulseAudio's timer-based scheduling the card's latency
+  changed by about 350 ms while the streams joined, and each zone's
+  shairport-sync resynced in turn, cutting the start. A card that plays two
+  or more of the add-on's (switched-on) remap sinks is now loaded with
+  `tsched=0` at start, unless its `card_options` set `tsched`. The log says
+  when this is automatic. Cards with one zone, and cards the add-on doesn't
+  play to, are left as they are.
+
+### Added
+
+- Sound cards panel: a timer scheduling select (Auto / Timer off / Timer on)
+  next to sample rate and format, kept in `card_options` like them. Auto is
+  off on a card with two or more zones and PulseAudio's default otherwise.
+  The label shows whether the card runs with it on or off now.
+
 ## [0.219] - 2026-12-14 (beta)
 
 ### Fixed
