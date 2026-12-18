@@ -3,6 +3,19 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.224] - 2026-12-18 (beta)
+
+### Fixed
+
+- Cast Bridge zones staying silent while the sender showed them playing.
+  pychromecast could believe the Cast device's receiver app was still
+  running when the device had closed it (after a bridge restart, or after
+  another sender), so `play_media` went to a dead session, the device never
+  fetched the stream and stayed IDLE, and every 30-second retry did the
+  same. The bridge now checks that the device fetches the stream within 8
+  seconds of `play_media`; if not, it relaunches the receiver app and loads
+  the stream again. The log says when it does.
+
 ## [0.223] - 2026-12-18 (beta)
 
 ### Changed
