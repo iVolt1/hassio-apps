@@ -3,6 +3,31 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.223] - 2026-12-18 (beta)
+
+### Changed
+
+- Cast Bridge zones set the Cast device's own volume instead of scaling the
+  audio. AirPlay volume changes from an iPhone used to be heard only after
+  the Cast device's playback buffer, a noticeable lag; now they take
+  effect at once, as Music Assistant's Chromecast volume does. The audio
+  stays at full scale (`ignore_volume_control`), so no resolution is lost
+  to software volume. shairport-sync's `run_this_when_volume_is_set` hands
+  each volume to the bridge, which maps the AirPlay slider (-30 to 0 dB,
+  mute) to the Cast volume (0 to 1). A volume set on the Cast device itself
+  is overridden by the next AirPlay volume change.
+
+## [0.222] - 2026-12-18 (beta)
+
+### Changed
+
+- Cast Bridge streams 24-bit WAV to Cast devices instead of 16-bit. ffmpeg's
+  WAV default is 16-bit, so shairport-sync's 32-bit output, which already
+  carries the AirPlay volume as software attenuation, was cut to 16 bits
+  without dither; at lower volumes that lost a few bits of resolution.
+  Tested here only for the stream format; confirm on each Cast device
+  model before promoting.
+
 ## [0.221] - 2026-12-17 (beta)
 
 ### Fixed

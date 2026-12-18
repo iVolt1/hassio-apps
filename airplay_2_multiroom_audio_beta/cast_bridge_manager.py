@@ -342,6 +342,15 @@ def custom_name(custom_file: Path):
     return re.sub(r'\\(.)', r'\1', m.group(1)) if m else None
 
 
+def volume_file(fifo: str) -> str:
+    """Where a Cast zone's shairport-sync writes each AirPlay volume (dB,
+    -30..0, -144 for mute) for cast_bridge_zone.py to set on the Cast
+    device. The audio itself stays at full scale (ignore_volume_control),
+    so a volume change takes effect at once instead of after the Cast
+    device's playback buffer."""
+    return str(Path(fifo).with_suffix(".volume"))
+
+
 def start_shairport(name: str, fifo: str, port: int, udp_port_base: int) -> subprocess.Popen:
     PIPE_DIR.mkdir(parents=True, exist_ok=True)
     if not os.path.exists(fifo):
@@ -372,6 +381,8 @@ general :
   audio_backend_buffer_desired_length_in_seconds = 0.1;
   audio_decoded_buffer_desired_length_in_seconds = 0.35;
   audio_backend_buffer_interpolation_threshold_in_seconds = 0.05;
+  ignore_volume_control = "yes";
+  run_this_when_volume_is_set = "/bin/sh -c 'echo $1 > {volume_file(fifo)}' cast_volume";
   @include "{custom_file}"
 }};
 sessioncontrol :
