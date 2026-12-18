@@ -118,6 +118,8 @@ audio_backend_latency_offset_in_seconds = -0.25;
 
 The value is in seconds, and a negative value makes the zone play earlier. Because each zone has its own file, the offset applies only to that zone.
 
+**Cast zones set their own offset.** While a Cast zone plays, its bridge measures how far behind the Cast device plays (`Cast delay` lines in `<zone name>-bridge.log`) and keeps the result in `<zone name>-cast-delay.json` in the same folder. From the zone's next start, it plays that much early, up to 0.9 s: a sender gives only about a second of lead (an iPhone about 1.1 s), so a larger offset would cut off the start of each track. A Cast device that buffers more than that still plays behind the other rooms, by the difference. An offset set in the zone's `.custom` file is used instead. Delete the `.json` file to stop the automatic offset until the next measurement.
+
 ### MQTT and Home Assistant
 
 With the **Mosquitto broker** add-on installed, every zone publishes over MQTT. Nothing needs setting up: the add-on gets the broker's details from the Supervisor. The `mqtt` option turns it off; restart the add-on after changing it.

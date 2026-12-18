@@ -371,6 +371,51 @@ def cast_stream_options(name: str) -> dict:
     return out
 
 
+# A negative latency offset makes shairport-sync play that much earlier,
+# which only works within the lead time the sender gives (an iPhone about
+# 1.1 s), so the measured Cast delay is offset only up to this much.
+CAST_OFFSET_CAP_SECONDS = 0.9
+
+
+def cast_delay_file(name: str) -> Path:
+    """Where cast_bridge_zone.py keeps the zone's last measured Cast delay."""
+    return CONFIG_DIR / f"{name}-cast-delay.json"
+
+
+def cast_offset_line(name: str, custom_file: Path) -> str:
+    """
+    A latency offset line that starts the zone's audio earlier by its
+    measured Cast delay, capped at CAST_OFFSET_CAP_SECONDS. Empty if no
+    delay has been measured yet, or if the custom file sets an offset of
+    its own (libconfig rejects a setting defined twice).
+
+    :param name: The zone's system name.
+    :param custom_file: The zone's -ap2.custom file.
+    """
+    try:
+        if re.search(r'^\s*audio_backend_latency_offset_in_seconds\s*=',
+                     custom_file.read_text(), re.M):
+            log.info("'%s': latency offset set in %s; not applying the measured "
+                     "Cast delay", name, custom_file.name)
+            return ""
+    except OSError:
+        pass
+    path = cast_delay_file(name)
+    try:
+        delay = float(json.loads(path.read_text())["delay_s"])
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("Ignoring %s: %s", path, exc)
+        return ""
+    offset = min(delay, CAST_OFFSET_CAP_SECONDS)
+    if offset < 0.05:
+        return ""
+    log.info("'%s': measured Cast delay %.2f s; starting its audio %.2f s early "
+             "(latency offset -%.2f s)", name, delay, offset, offset)
+    return f"  audio_backend_latency_offset_in_seconds = -{offset:.3f};\n"
+
+
 def volume_file(fifo: str) -> str:
     """Where a Cast zone's shairport-sync writes each AirPlay volume (dB,
     -30..0, -144 for mute) for cast_bridge_zone.py to set on the Cast
@@ -400,6 +445,7 @@ def start_shairport(name: str, fifo: str, port: int, udp_port_base: int) -> subp
         name_line = f'  name = "{escaped}";\n'
 
     iface_line = f'  interface = "{AIRPLAY_INTERFACE}";\n' if AIRPLAY_INTERFACE else ""
+    offset_line = cast_offset_line(name, custom_file)
     config_file.write_text(f"""\
 general :
 {{
@@ -412,7 +458,7 @@ general :
   audio_backend_buffer_interpolation_threshold_in_seconds = 0.05;
   ignore_volume_control = "yes";
   run_this_when_volume_is_set = "/bin/sh -c 'echo $1 > {volume_file(fifo)}' cast_volume";
-  @include "{custom_file}"
+{offset_line}  @include "{custom_file}"
 }};
 sessioncontrol :
 {{
@@ -556,6 +602,7 @@ def main():
                 "sample_rate": PIPE_SAMPLE_RATE,
                 "sample_format": FFMPEG_INPUT_FORMAT,
                 "channels": 2,
+                "delay_file": str(cast_delay_file(name)),
             }
             zone.update(cast_stream_options(name))
             bridge_proc = start_bridge_worker(zone)

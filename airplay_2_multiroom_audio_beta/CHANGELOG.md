@@ -3,6 +3,18 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.227] - 2026-12-18 (beta)
+
+### Added
+
+- Cast zones offset their own measured delay. While a Cast zone plays, its
+  bridge keeps the latest `Cast delay` median in
+  `/config/shairport-sync/config/<zone>-cast-delay.json`. From the zone's
+  next start, shairport-sync plays that much early, up to 0.9 s, since a
+  sender gives only about a second of lead. The add-on log shows the offset
+  used. An `audio_backend_latency_offset_in_seconds` in the zone's
+  `-ap2.custom` file is used instead.
+
 ## [0.226] - 2026-12-18 (beta)
 
 ### Added
