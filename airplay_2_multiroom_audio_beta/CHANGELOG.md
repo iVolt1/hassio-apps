@@ -3,6 +3,17 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.222] - 2026-12-18 (beta)
+
+### Changed
+
+- Cast Bridge streams 24-bit WAV to Cast devices instead of 16-bit. ffmpeg's
+  WAV default is 16-bit, so shairport-sync's 32-bit output, which already
+  carries the AirPlay volume as software attenuation, was cut to 16 bits
+  without dither; at lower volumes that lost a few bits of resolution.
+  Tested here only for the stream format; confirm on each Cast device
+  model before promoting.
+
 ## [0.221] - 2026-12-17 (beta)
 
 ### Fixed

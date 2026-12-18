@@ -120,8 +120,11 @@ FORMAT_SPECS = {
     # format, quietly discarding depth rather than actually failing.
     "flac": {"content_type": "audio/flac", "ext": "flac",
              "ffmpeg_args": ["-f", "flac", "-sample_fmt", "s32", "-compression_level", "0"]},
+    # -c:a pcm_s24le: ffmpeg's WAV default is 16-bit, which cut
+    # shairport-sync's 32-bit output (already software-attenuated by
+    # the AirPlay volume) to 16 bits without dither.
     "wav": {"content_type": "audio/wav", "ext": "wav",
-            "ffmpeg_args": ["-f", "wav"]},
+            "ffmpeg_args": ["-f", "wav", "-c:a", "pcm_s24le"]},
     "mp3": {"content_type": "audio/mpeg", "ext": "mp3",
             "ffmpeg_args": ["-f", "mp3", "-b:a", "192k"]},
 }
