@@ -81,6 +81,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pychromecast
 
@@ -449,6 +450,54 @@ class CastZoneWorker:
         self._pcm = PcmBroadcast(self.fifo, self.name)
         self._httpd = None
         self._stop = threading.Event()
+        # AirPlay volume, applied as the Cast device's own volume (see
+        # cast_bridge_manager.volume_file)
+        self._volume_file = Path(self.fifo).with_suffix(".volume")
+        self._volume = None
+        self._cast = None
+
+    # -- AirPlay volume -> Cast device volume ---------------------------
+    @staticmethod
+    def cast_level(airplay_db: float) -> float:
+        """Cast volume (0..1) for an AirPlay volume (-30..0 dB, -144 for
+        mute), in step with the sender's volume slider."""
+        if airplay_db <= -30:
+            return 0.0
+        return min(1.0, (airplay_db + 30) / 30)
+
+    def _apply_volume(self):
+        cast, level = self._cast, self._volume
+        if cast is None or level is None:
+            return
+        try:
+            cast.set_volume(level)
+        except Exception:
+            log.warning("[%s] Could not set the Cast device volume", self.name, exc_info=True)
+
+    def _watch_volume(self):
+        """Sets the Cast device's volume whenever shairport-sync writes a
+        new AirPlay volume. A value written before the bridge started is
+        not applied: the next session start writes its own."""
+        def mtime():
+            try:
+                return self._volume_file.stat().st_mtime_ns
+            except OSError:
+                return None
+        seen = mtime()
+        while not self._stop.wait(0.1):
+            now = mtime()
+            if now is None or now == seen:
+                continue
+            try:
+                db = float(self._volume_file.read_text().split()[0])
+            except (OSError, ValueError, IndexError):
+                continue  # caught mid-write; read it again next time
+            seen = now
+            level = self.cast_level(db)
+            if level != self._volume:
+                self._volume = level
+                log.info("[%s] Cast volume %.2f (AirPlay %.1f dB)", self.name, level, db)
+                self._apply_volume()
 
     # -- HTTP server for this zone's stream ----------------------------
     def _start_http(self):
@@ -536,6 +585,8 @@ class CastZoneWorker:
                            stream_type="LIVE", title=self.name)
             mc.block_until_active(timeout=15)
             log.info("[%s] play_media issued to %s", self.name, cast.name)
+            self._cast = cast
+            self._apply_volume()
             return True
         except Exception:
             log.exception("[%s] Failed to start playback on Cast device", self.name)
@@ -544,8 +595,10 @@ class CastZoneWorker:
     def run(self):
         self._pcm.start()
         self._start_http()
+        threading.Thread(target=self._watch_volume, daemon=True,
+                         name=f"volume-{self.name}").start()
 
-        cast = None
+        cast = self._cast = None
         had_writer = False
         last_healthy = time.time()
 
@@ -581,7 +634,7 @@ class CastZoneWorker:
                 except Exception:
                     log.warning("[%s] Failed to connect to Cast device, retrying",
                                 self.name, exc_info=True)
-                    cast = None
+                    cast = self._cast = None
                     time.sleep(WATCHDOG_INTERVAL_SECONDS)
                     continue
                 # Don't play_media() here just because we found the
@@ -649,7 +702,7 @@ class CastZoneWorker:
                 # game every time it recurs.
                 log.warning("[%s] Lost connection to Cast device, reconnecting",
                             self.name, exc_info=True)
-                cast = None
+                cast = self._cast = None
                 continue
 
             if state in ("PLAYING", "BUFFERING"):
@@ -662,7 +715,7 @@ class CastZoneWorker:
                 if self._play(cast):
                     last_healthy = time.time()
                 else:
-                    cast = None
+                    cast = self._cast = None
 
     def stop(self):
         self._stop.set()
