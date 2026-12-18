@@ -73,6 +73,7 @@ ffmpeg/Cast trouble can't take another zone down.
 """
 
 import bisect
+import json
 import logging
 import statistics
 import os
@@ -503,6 +504,9 @@ class CastZoneWorker:
         self.sample_format = zone.get("sample_format", "s32le")
         self.format_spec = FORMAT_SPECS[zone.get("stream_format", STREAM_FORMAT)]
         self.stream_type = zone.get("stream_type", "LIVE")
+        # where the measured delay is kept for cast_bridge_manager.py to
+        # offset at the zone's next start
+        self._delay_file = zone.get("delay_file")
 
         self._pcm = PcmBroadcast(self.fifo, self.name)
         self._httpd = None
@@ -542,8 +546,29 @@ class CastZoneWorker:
         d, self._delays = self._delays, []
         if len(d) < 5:
             return
+        median = statistics.median(d)
         log.info("[%s] Cast delay %.2f s (median of %d, %.2f-%.2f s; %s)", self.name,
-                 statistics.median(d), len(d), min(d), max(d), why)
+                 median, len(d), min(d), max(d), why)
+        if why == "while playing" and self._delay_file:
+            self._save_delay(median)
+
+    def _save_delay(self, delay: float):
+        """Keeps the delay for the next start of the zone, unless it is
+        within 20 ms of the one kept already."""
+        path = Path(self._delay_file)
+        try:
+            if abs(float(json.loads(path.read_text())["delay_s"]) - delay) < 0.02:
+                return
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        try:
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps({"delay_s": round(delay, 3)}) + "\n")
+            os.replace(tmp, path)
+            log.info("[%s] Saved Cast delay %.2f s to %s; applied when the zone "
+                     "next starts", self.name, delay, path.name)
+        except OSError as exc:
+            log.warning("[%s] Could not save the Cast delay: %s", self.name, exc)
 
     def _measure_delay(self):
         """Asks the playing Cast device for its position every few
