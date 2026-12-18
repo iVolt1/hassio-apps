@@ -72,7 +72,9 @@ Run as its own process (see cast_bridge_manager.py) so one zone's
 ffmpeg/Cast trouble can't take another zone down.
 """
 
+import bisect
 import logging
+import statistics
 import os
 import select
 import socket
@@ -141,6 +143,48 @@ STALL_TOLERANCE_SECONDS = 30
 # How long after play_media() the Cast device has to fetch the stream
 # before the bridge relaunches its receiver app and loads it again.
 FETCH_TIMEOUT_SECONDS = 8
+# Cast delay measurement: how often to ask the device for its position,
+# how far into a stream to start (the device is still filling its buffer
+# before that), and how many measurements make one logged report.
+DELAY_POLL_SECONDS = 2
+DELAY_SETTLE_SECONDS = 10
+DELAY_REPORT_SAMPLES = 30
+
+
+class StreamTimeline:
+    """When each part of the stream the Cast device is fetching arrived
+    from shairport-sync's pipe, by position in the stream (seconds of
+    audio from its start), so a position the device reports can be
+    turned into how long ago that audio left shairport-sync."""
+
+    MAX_CHUNKS = 8000  # ~85 s of 4 KiB chunks at 48 kHz S32 stereo
+
+    def __init__(self, bytes_per_second: int):
+        self._bps = bytes_per_second
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        with self._lock:
+            self._starts, self._times, self._total = [], [], 0
+            self.connected = time.time()
+
+    def add(self, nbytes: int, when: float):
+        with self._lock:
+            self._starts.append(self._total / self._bps)
+            self._times.append(when)
+            self._total += nbytes
+            if len(self._starts) > self.MAX_CHUNKS:
+                del self._starts[:1000], self._times[:1000]
+
+    def arrival(self, position: float):
+        """Wall-clock time the audio at `position` came out of the pipe,
+        or None if it's outside what's recorded."""
+        with self._lock:
+            i = bisect.bisect_right(self._starts, position) - 1
+            if i < 0 or position > self._total / self._bps:
+                return None
+            return self._times[i] + (position - self._starts[i])
 # PCM within this long means an AirPlay session is playing on the zone.
 PCM_ACTIVE_SECONDS = 5
 
@@ -314,7 +358,8 @@ class PcmBroadcast(Broadcast):
 
 def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
                          sample_format: str, sample_rate: int, channels: int,
-                         fetched: threading.Event = None):
+                         fetched: threading.Event = None,
+                         timeline: StreamTimeline = None):
     stream_path = f"/stream.{format_spec['ext']}"
 
     class StreamHandler(BaseHTTPRequestHandler):
@@ -328,6 +373,8 @@ def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
                 return
             if fetched is not None:
                 fetched.set()
+            if timeline is not None:
+                timeline.reset()
 
             # Every connection — including every reconnect the
             # watchdog forces — gets its own brand-new ffmpeg process,
@@ -357,6 +404,8 @@ def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
                             if stop_feeding.is_set():
                                 break
                             continue
+                        if timeline is not None:
+                            timeline.add(len(chunk), time.time())
                         try:
                             proc.stdin.write(chunk)
                         except (BrokenPipeError, OSError):
@@ -464,6 +513,54 @@ class CastZoneWorker:
         self._cast = None
         # set by the stream handler when the Cast device fetches the stream
         self._fetched = threading.Event()
+        bytes_per_sample = 2 if self.sample_format.startswith("s16") else 4
+        self._timeline = StreamTimeline(self.sample_rate * self.channels * bytes_per_sample)
+        self._delays = []
+        self._listening_to = None
+
+    # -- Cast delay measurement (logged only) ----------------------------
+    def new_media_status(self, status):
+        """pychromecast media status listener: one delay measurement per
+        status the device sends while playing."""
+        pos = status.current_time
+        if status.player_state != "PLAYING" or pos is None or pos < DELAY_SETTLE_SECONDS:
+            return
+        arrived = self._timeline.arrival(pos)
+        if arrived is not None:
+            self._delays.append(time.time() - arrived)
+            if len(self._delays) == 1:
+                log.info("[%s] Cast position %.2f s, %.2f s after that audio left "
+                         "shairport-sync", self.name, pos, self._delays[0])
+
+    def load_media_failed(self, queue_item_id, error_code):
+        pass
+
+    def _report_delay(self, why: str):
+        d, self._delays = self._delays, []
+        if len(d) < 5:
+            return
+        log.info("[%s] Cast delay %.2f s (median of %d, %.2f-%.2f s; %s)", self.name,
+                 statistics.median(d), len(d), min(d), max(d), why)
+
+    def _measure_delay(self):
+        """Asks the playing Cast device for its position every few
+        seconds; new_media_status() turns each answer into a delay."""
+        while not self._stop.wait(DELAY_POLL_SECONDS):
+            cast = self._cast
+            if not self._pcm.active or cast is None or not self._fetched.is_set():
+                self._report_delay("session ended")
+                continue
+            try:
+                mc = cast.media_controller
+                if self._listening_to is not mc:
+                    mc.register_status_listener(self)
+                    self._listening_to = mc
+                if mc.status.player_state == "PLAYING":
+                    mc.update_status()
+            except Exception:
+                log.debug("[%s] Cast position request failed", self.name, exc_info=True)
+            if len(self._delays) >= DELAY_REPORT_SAMPLES:
+                self._report_delay("while playing")
 
     # -- AirPlay volume -> Cast device volume ---------------------------
     @staticmethod
@@ -512,7 +609,7 @@ class CastZoneWorker:
     def _start_http(self):
         handler = make_stream_handler(self._pcm, self.name, self.format_spec,
                                        self.sample_format, self.sample_rate, self.channels,
-                                       self._fetched)
+                                       self._fetched, self._timeline)
         self._httpd = ThreadingHTTPServer(("0.0.0.0", self.http_port), handler)
         threading.Thread(target=self._httpd.serve_forever, daemon=True,
                           name=f"http-{self.name}").start()
@@ -624,6 +721,8 @@ class CastZoneWorker:
         self._start_http()
         threading.Thread(target=self._watch_volume, daemon=True,
                          name=f"volume-{self.name}").start()
+        threading.Thread(target=self._measure_delay, daemon=True,
+                         name=f"delay-{self.name}").start()
 
         cast = self._cast = None
         had_writer = False
