@@ -342,6 +342,35 @@ def custom_name(custom_file: Path):
     return re.sub(r'\\(.)', r'\1', m.group(1)) if m else None
 
 
+def cast_stream_options(name: str) -> dict:
+    """A Cast zone's stream settings from /config/shairport-sync/config/
+    <name>-cast.json, if there is one: "stream_format" (wav, flac or mp3)
+    and "stream_type" (LIVE or BUFFERED). For finding the settings a Cast
+    device buffers least with; read when the zone starts."""
+    path = CONFIG_DIR / f"{name}-cast.json"
+    try:
+        raw = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("Ignoring %s: %s", path, exc)
+        return {}
+    out = {}
+    fmt = str(raw.get("stream_format", "")).strip().lower()
+    typ = str(raw.get("stream_type", "")).strip().upper()
+    if fmt in ("wav", "flac", "mp3"):
+        out["stream_format"] = fmt
+    elif fmt:
+        log.warning("%s: stream_format must be wav, flac or mp3, not %r", path, fmt)
+    if typ in ("LIVE", "BUFFERED"):
+        out["stream_type"] = typ
+    elif typ:
+        log.warning("%s: stream_type must be LIVE or BUFFERED, not %r", path, typ)
+    if out:
+        log.info("Cast stream settings for '%s' from %s: %s", name, path.name, out)
+    return out
+
+
 def volume_file(fifo: str) -> str:
     """Where a Cast zone's shairport-sync writes each AirPlay volume (dB,
     -30..0, -144 for mute) for cast_bridge_zone.py to set on the Cast
@@ -528,6 +557,7 @@ def main():
                 "sample_format": FFMPEG_INPUT_FORMAT,
                 "channels": 2,
             }
+            zone.update(cast_stream_options(name))
             bridge_proc = start_bridge_worker(zone)
             zones[name] = {"shairport": sp_proc, "bridge": bridge_proc, "zone": zone,
                            "sp_port": sp_port, "udp_base": udp_base}

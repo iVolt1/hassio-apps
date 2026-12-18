@@ -502,6 +502,7 @@ class CastZoneWorker:
         # garbled audio, not just a quality loss.
         self.sample_format = zone.get("sample_format", "s32le")
         self.format_spec = FORMAT_SPECS[zone.get("stream_format", STREAM_FORMAT)]
+        self.stream_type = zone.get("stream_type", "LIVE")
 
         self._pcm = PcmBroadcast(self.fifo, self.name)
         self._httpd = None
@@ -517,6 +518,7 @@ class CastZoneWorker:
         self._timeline = StreamTimeline(self.sample_rate * self.channels * bytes_per_sample)
         self._delays = []
         self._listening_to = None
+        self._position_logged_for = None
 
     # -- Cast delay measurement (logged only) ----------------------------
     def new_media_status(self, status):
@@ -528,9 +530,10 @@ class CastZoneWorker:
         arrived = self._timeline.arrival(pos)
         if arrived is not None:
             self._delays.append(time.time() - arrived)
-            if len(self._delays) == 1:
+            if self._position_logged_for != self._timeline.connected:
+                self._position_logged_for = self._timeline.connected
                 log.info("[%s] Cast position %.2f s, %.2f s after that audio left "
-                         "shairport-sync", self.name, pos, self._delays[0])
+                         "shairport-sync", self.name, pos, self._delays[-1])
 
     def load_media_failed(self, queue_item_id, error_code):
         pass
@@ -613,8 +616,8 @@ class CastZoneWorker:
         self._httpd = ThreadingHTTPServer(("0.0.0.0", self.http_port), handler)
         threading.Thread(target=self._httpd.serve_forever, daemon=True,
                           name=f"http-{self.name}").start()
-        log.info("[%s] Serving stream at :%d/stream.%s", self.name, self.http_port,
-                  self.format_spec["ext"])
+        log.info("[%s] Serving stream at :%d/stream.%s (stream type %s)", self.name,
+                  self.http_port, self.format_spec["ext"], self.stream_type)
 
     # -- Chromecast discovery + play_media + watchdog -------------------
     def _get_chromecast(self):
@@ -688,7 +691,7 @@ class CastZoneWorker:
         self._fetched.clear()
         mc = cast.media_controller
         mc.play_media(self._stream_url(), self.format_spec["content_type"],
-                       stream_type="LIVE", title=self.name)
+                       stream_type=self.stream_type, title=self.name)
         mc.block_until_active(timeout=15)
 
     def _play(self, cast) -> bool:

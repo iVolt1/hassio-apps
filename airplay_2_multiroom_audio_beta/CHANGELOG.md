@@ -3,6 +3,23 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.226] - 2026-12-18 (beta)
+
+### Added
+
+- Per-zone Cast stream settings, for finding what a Cast device buffers
+  least: a file `/config/shairport-sync/config/<zone>-cast.json` (the zone's
+  system name, as in its `-ap2.conf`) with `"stream_format"` (`wav`, `flac`
+  or `mp3`; default `wav`) and/or `"stream_type"` (`LIVE` or `BUFFERED`;
+  default `LIVE`), for example `{"stream_format": "flac"}`. Read when the
+  add-on starts; the add-on log and the zone's bridge log show what is in
+  use. Compare the `Cast delay` lines in the bridge log.
+
+### Fixed
+
+- The `Cast position …` line is logged once per stream, not again after
+  each `Cast delay` report.
+
 ## [0.225] - 2026-12-18 (beta)
 
 ### Added
