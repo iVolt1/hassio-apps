@@ -84,6 +84,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pychromecast
+from pychromecast.config import APP_MEDIA_RECEIVER
 
 log = logging.getLogger("cast_bridge_zone")
 
@@ -137,6 +138,9 @@ WATCHDOG_INTERVAL_SECONDS = 10
 # stalled and reconnecting (Cast is briefly BUFFERING/IDLE between
 # tracks in normal use, so this needs some slack).
 STALL_TOLERANCE_SECONDS = 30
+# How long after play_media() the Cast device has to fetch the stream
+# before the bridge relaunches its receiver app and loads it again.
+FETCH_TIMEOUT_SECONDS = 8
 # PCM within this long means an AirPlay session is playing on the zone.
 PCM_ACTIVE_SECONDS = 5
 
@@ -309,7 +313,8 @@ class PcmBroadcast(Broadcast):
 
 
 def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
-                         sample_format: str, sample_rate: int, channels: int):
+                         sample_format: str, sample_rate: int, channels: int,
+                         fetched: threading.Event = None):
     stream_path = f"/stream.{format_spec['ext']}"
 
     class StreamHandler(BaseHTTPRequestHandler):
@@ -321,6 +326,8 @@ def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
                 self.send_response(404)
                 self.end_headers()
                 return
+            if fetched is not None:
+                fetched.set()
 
             # Every connection — including every reconnect the
             # watchdog forces — gets its own brand-new ffmpeg process,
@@ -455,6 +462,8 @@ class CastZoneWorker:
         self._volume_file = Path(self.fifo).with_suffix(".volume")
         self._volume = None
         self._cast = None
+        # set by the stream handler when the Cast device fetches the stream
+        self._fetched = threading.Event()
 
     # -- AirPlay volume -> Cast device volume ---------------------------
     @staticmethod
@@ -502,7 +511,8 @@ class CastZoneWorker:
     # -- HTTP server for this zone's stream ----------------------------
     def _start_http(self):
         handler = make_stream_handler(self._pcm, self.name, self.format_spec,
-                                       self.sample_format, self.sample_rate, self.channels)
+                                       self.sample_format, self.sample_rate, self.channels,
+                                       self._fetched)
         self._httpd = ThreadingHTTPServer(("0.0.0.0", self.http_port), handler)
         threading.Thread(target=self._httpd.serve_forever, daemon=True,
                           name=f"http-{self.name}").start()
@@ -577,16 +587,33 @@ class CastZoneWorker:
         ip = local_ip_for_route_to(target_for_route)
         return f"http://{ip}:{self.http_port}/stream.{self.format_spec['ext']}"
 
+    def _load(self, cast):
+        self._fetched.clear()
+        mc = cast.media_controller
+        mc.play_media(self._stream_url(), self.format_spec["content_type"],
+                       stream_type="LIVE", title=self.name)
+        mc.block_until_active(timeout=15)
+
     def _play(self, cast) -> bool:
         try:
             cast.wait(timeout=15)
-            mc = cast.media_controller
-            mc.play_media(self._stream_url(), self.format_spec["content_type"],
-                           stream_type="LIVE", title=self.name)
-            mc.block_until_active(timeout=15)
+            self._load(cast)
             log.info("[%s] play_media issued to %s", self.name, cast.name)
             self._cast = cast
             self._apply_volume()
+            if not self._fetched.wait(FETCH_TIMEOUT_SECONDS):
+                # pychromecast can believe the receiver app is still running
+                # (after a bridge restart, or another sender) when the device
+                # has closed it; play_media() then goes to a dead session and
+                # never relaunches the app. Force a fresh launch.
+                log.warning("[%s] %s didn't fetch the stream within %ds; relaunching "
+                            "its receiver app", self.name, cast.name, FETCH_TIMEOUT_SECONDS)
+                cast.start_app(APP_MEDIA_RECEIVER, force_launch=True)
+                self._load(cast)
+                log.info("[%s] play_media issued to %s after relaunch", self.name, cast.name)
+                self._apply_volume()
+                if not self._fetched.wait(FETCH_TIMEOUT_SECONDS):
+                    log.warning("[%s] %s still didn't fetch the stream", self.name, cast.name)
             return True
         except Exception:
             log.exception("[%s] Failed to start playback on Cast device", self.name)
