@@ -3,6 +3,20 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.225] - 2026-12-18 (beta)
+
+### Added
+
+- Cast Bridge measures how late each Cast device plays: while playing, it
+  asks the device for its position every 2 seconds and compares that with
+  when the same audio left shairport-sync's pipe. The log shows the first
+  measurement of each stream (`Cast position … s, … s after that audio left
+  shairport-sync`) and then the median of every 30 measurements and at the
+  end of a session (`Cast delay 0.62 s (median of 30, …)`). The first 10
+  seconds of a stream are skipped while the device fills its buffer.
+  Measurement only: nothing is changed by it yet. A zone's latency offset
+  in the panel (a negative value plays earlier) can be set from it.
+
 ## [0.224] - 2026-12-18 (beta)
 
 ### Fixed
