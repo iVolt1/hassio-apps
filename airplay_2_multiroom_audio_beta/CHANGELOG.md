@@ -3,6 +3,18 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.232] - 2026-12-19 (beta)
+
+### Fixed
+
+- Zones past the 16th started in AirPlay 1 mode, so the iPhone showed them
+  without a checkbox and they couldn't join other rooms. nqptp, which keeps
+  AirPlay 2 timing for every zone, has room for 16 zones and keeps a zone's
+  place until the add-on restarts, so switching zones on and off or renaming
+  them used places up too. It now has room for 64. A zone that hit this logs
+  `NQPTP service not found` and `Startup in Classic AirPlay` in its
+  `-ap2.log`.
+
 ## [0.230] - 2026-12-19 (beta)
 
 ### Fixed
