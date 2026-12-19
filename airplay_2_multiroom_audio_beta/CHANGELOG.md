@@ -3,14 +3,10 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.229] - 2026-12-18 (beta)
+## [0.230] - 2026-12-19 (beta)
 
 ### Fixed
 
-- Cast groups (model "Google Cast Group") keep the Default Media Receiver:
-  they refuse to launch the Sendspin receiver, which left a group zone silent
-  and retrying every 5 s. `{"receiver": "sendspin"}` in its `-cast.json` still
-  tries it.
 - Google Nest Minis keep the Default Media Receiver too: the Sendspin receiver
   launches on them but has no Web Audio there, so it says the device does not
   work with Sendspin and closes. `{"receiver": "sendspin"}` still tries it.
@@ -19,6 +15,17 @@ Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
   connect within 30 s) plays through the Default Media Receiver until the
   add-on restarts, instead of staying silent and retrying. The session keeps
   playing; the bridge log says why it fell back.
+
+## [0.229] - 2026-12-18 (beta)
+
+### Fixed
+
+- Cast groups (model "Google Cast Group") keep the Default Media Receiver:
+  they refuse to launch the Sendspin receiver, which left a group zone silent
+  and retrying every 5 s. `{"receiver": "sendspin"}` in its `-cast.json` still
+  tries it.
+- A Cast zone whose receiver fails to launch tries again after 5 s, then 10,
+  20 and so on up to a minute, instead of every 5 s.
 - The bridge log says why a Cast device refused to launch the receiver (the
   reason it gives), the address it sends the receiver, and each change of the
   receiver's state ("connecting", "connected", "error: …"); the receiver's own
