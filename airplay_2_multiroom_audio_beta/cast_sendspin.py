@@ -361,6 +361,7 @@ class SendspinZoneWorker:
         threading.Thread(target=self._reader, args=(loop, queue), daemon=True,
                          name=f"pcm-{self.name}").start()
         last_report = time.monotonic()
+        retry = 5  # seconds between failed launches, doubling up to a minute
         while not self._stop.is_set():
             chunk, _ = await queue.get()
             if time.monotonic() - last_report > SYNC_REPORT_SECONDS:
@@ -373,10 +374,15 @@ class SendspinZoneWorker:
             try:
                 client = self._ready_client() or await self._launch_and_pair(loop)
             except Exception:
-                log.exception("[%s] Could not start the Sendspin receiver", self.name)
+                log.exception("[%s] Could not start the Sendspin receiver; trying again "
+                              "in %d s", self.name, retry)
                 self._cast = None
-                await asyncio.sleep(5)
+                await asyncio.sleep(retry)
+                retry = min(retry * 2, 60)
+                while not queue.empty():  # audio from the wait is stale
+                    queue.get_nowait()
                 continue
+            retry = 5
             while not queue.empty():  # audio that arrived while launching is stale
                 queue.get_nowait()
             try:
