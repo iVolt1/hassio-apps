@@ -711,6 +711,11 @@ def main():
                     old = devices.get(name)
                     if old is None or name in new:
                         continue
+                    if c.cast_info.uuid != old.cast_info.uuid:
+                        # Another device with the same name: a stereo pair
+                        # advertises its own name from the speaker (port 8009)
+                        # and from the pair (port 32xxx). Not a move.
+                        continue
                     devices[name] = c
                     if name in zones and (old.cast_info.host, old.cast_info.port) != \
                             (c.cast_info.host, c.cast_info.port):
