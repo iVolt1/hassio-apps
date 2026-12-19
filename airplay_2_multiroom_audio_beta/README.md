@@ -120,7 +120,9 @@ The value is in seconds, and a negative value makes the zone play earlier. Becau
 
 **Cast zones play through the Sendspin Cast receiver.** The bridge launches a Sendspin receiver app on the Cast device (published from [iVolt1/cast](https://github.com/iVolt1/cast), app ID `FB2B8FD2`), pairs with it and sends it each chunk of audio with the time it is due. The receiver keeps its clock in step with the bridge's and plays each chunk on time, so a Cast zone plays in sync with the other zones. Its zone starts 0.6 s early (a latency offset of −0.6 s) to give the bridge time to get the audio there; an offset in the zone's `.custom` file is used instead, and must be −0.3 or less. The receiver's own output delay comes from the Cast model; to set it yourself, put `{"sync_delay_ms": 150}` (for example) in `<zone name>-cast.json` in the same folder, and restart the add-on.
 
-Cast groups refuse to launch other apps, so a group zone keeps the Default Media Receiver unless its `-cast.json` sets `"receiver": "sendspin"`.
+Cast groups refuse to launch other apps, and a Google Nest Mini runs the receiver but has no Web Audio to play it with (it says so aloud). So group and Nest Mini zones keep the Default Media Receiver unless their `-cast.json` sets `"receiver": "sendspin"`.
+
+If the receiver can't be started on a device (the device refuses the app, the receiver reports it can't play there, or it doesn't connect within 30 s), the zone plays through the Default Media Receiver instead, behind the other rooms, until the add-on restarts. The bridge log says why, in a line starting `Could not start the Sendspin receiver`.
 
 **To use the Default Media Receiver instead,** put `{"receiver": "default"}` in `<zone name>-cast.json`. A Cast device buffers a few seconds of the stream it loads there, so the zone plays behind the other rooms. With it, the following applies.
 
