@@ -121,9 +121,15 @@ class SendspinZoneWorker:
         self._token = None
         self._loop = None
         self._sync_errors = []
+        self._receiver_state = None
 
     # -- receiver status ------------------------------------------------
     def on_receiver_status(self, data: dict):
+        state = data.get("state")
+        if state != self._receiver_state:
+            self._receiver_state = state
+            log.info("[%s] Receiver %s%s", self.name, state,
+                     f": {data['message']}" if data.get("message") else "")
         info = data.get("syncInfo") or {}
         if data.get("state") == "playing" and info.get("syncErrorMs") is not None:
             self._sync_errors.append(float(info["syncErrorMs"]))
@@ -188,7 +194,13 @@ class SendspinZoneWorker:
         cast = self._cast
         log.info("[%s] Launching the Sendspin receiver (%s) on %s", self.name, self.app_id,
                  self.chromecast_name)
-        await asyncio.to_thread(cast.start_app, self.app_id, True, 20)
+        try:
+            await asyncio.to_thread(cast.start_app, self.app_id, True, 20)
+        except pychromecast.error.RequestFailed:
+            failure = cast.socket_client.receiver_controller.launch_failure
+            reason = getattr(failure, "reason", None) or "no reason given"
+            raise RuntimeError(f"{self.chromecast_name} refused to launch the receiver "
+                               f"({reason})") from None
         for attempt in range(5):
             future = self._channel.new_identity_future()
             await asyncio.to_thread(self._channel.send_message, {"type": "identify"})
@@ -208,10 +220,13 @@ class SendspinZoneWorker:
         self._token = token
 
         ip = local_ip_for_route_to(self.chromecast_host)
+        self._receiver_state = None
+        log.info("[%s] Receiver identity %s…; sending it ws://%s:%d", self.name,
+                 client_id[:12], ip, self.port)
         await asyncio.to_thread(self._channel.send_message, {
             "type": "config", "serverUrl": f"ws://{ip}:{self.port}",
             "playerName": f"{self.name} (AirPlay)", "syncDelay": self.sync_delay_ms,
-            "codecs": [self.codec], "receiverLogLevel": "warn"})
+            "codecs": [self.codec], "receiverLogLevel": "info"})
         deadline = time.monotonic() + CONNECT_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             client = self._server.get_client(client_id)
@@ -361,6 +376,7 @@ class SendspinZoneWorker:
         threading.Thread(target=self._reader, args=(loop, queue), daemon=True,
                          name=f"pcm-{self.name}").start()
         last_report = time.monotonic()
+        retry = 5  # seconds between failed launches, doubling up to a minute
         while not self._stop.is_set():
             chunk, _ = await queue.get()
             if time.monotonic() - last_report > SYNC_REPORT_SECONDS:
@@ -373,10 +389,15 @@ class SendspinZoneWorker:
             try:
                 client = self._ready_client() or await self._launch_and_pair(loop)
             except Exception:
-                log.exception("[%s] Could not start the Sendspin receiver", self.name)
+                log.exception("[%s] Could not start the Sendspin receiver; trying again "
+                              "in %d s", self.name, retry)
                 self._cast = None
-                await asyncio.sleep(5)
+                await asyncio.sleep(retry)
+                retry = min(retry * 2, 60)
+                while not queue.empty():  # audio from the wait is stale
+                    queue.get_nowait()
                 continue
+            retry = 5
             while not queue.empty():  # audio that arrived while launching is stale
                 queue.get_nowait()
             try:
