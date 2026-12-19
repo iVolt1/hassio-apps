@@ -342,9 +342,11 @@ def custom_name(custom_file: Path):
     return re.sub(r'\\(.)', r'\1', m.group(1)) if m else None
 
 
-# Cast groups (and stereo pairs) refuse to launch custom receiver apps, so
-# they keep the Default Media Receiver unless their -cast.json says otherwise.
+# Cast groups (and stereo pairs) refuse to launch custom receiver apps, and a
+# Nest Mini runs it but has no Web Audio to play it with, so these keep the
+# Default Media Receiver unless their -cast.json says otherwise.
 CAST_GROUP_MODEL = "Google Cast Group"
+DEFAULT_RECEIVER_MODELS = {CAST_GROUP_MODEL, "Google Nest Mini"}
 
 
 def cast_stream_options(name: str, model: str = "") -> dict:
@@ -357,13 +359,14 @@ def cast_stream_options(name: str, model: str = "") -> dict:
     For "default", "stream_format" (wav, flac or mp3) and "stream_type" (LIVE
     or BUFFERED) set the stream it loads.
 
-    A Cast group defaults to "default": groups refuse to launch other apps.
+    A Cast group or Nest Mini defaults to "default": groups refuse to launch
+    other apps, and a Nest Mini cannot play the Sendspin receiver's audio.
 
     :param name: The zone's system name.
     :param model: The Cast device's model name.
     """
     path = CONFIG_DIR / f"{name}-cast.json"
-    out = {"receiver": "default" if model == CAST_GROUP_MODEL else "sendspin"}
+    out = {"receiver": "default" if model in DEFAULT_RECEIVER_MODELS else "sendspin"}
     try:
         raw = json.loads(path.read_text())
     except FileNotFoundError:
