@@ -342,7 +342,12 @@ def custom_name(custom_file: Path):
     return re.sub(r'\\(.)', r'\1', m.group(1)) if m else None
 
 
-def cast_stream_options(name: str) -> dict:
+# Cast groups (and stereo pairs) refuse to launch custom receiver apps, so
+# they keep the Default Media Receiver unless their -cast.json says otherwise.
+CAST_GROUP_MODEL = "Google Cast Group"
+
+
+def cast_stream_options(name: str, model: str = "") -> dict:
     """
     A Cast zone's settings from /config/shairport-sync/config/<name>-cast.json,
     read when the zone starts. "receiver" is "sendspin" (the default: the
@@ -352,10 +357,13 @@ def cast_stream_options(name: str) -> dict:
     For "default", "stream_format" (wav, flac or mp3) and "stream_type" (LIVE
     or BUFFERED) set the stream it loads.
 
+    A Cast group defaults to "default": groups refuse to launch other apps.
+
     :param name: The zone's system name.
+    :param model: The Cast device's model name.
     """
     path = CONFIG_DIR / f"{name}-cast.json"
-    out = {"receiver": "sendspin"}
+    out = {"receiver": "default" if model == CAST_GROUP_MODEL else "sendspin"}
     try:
         raw = json.loads(path.read_text())
     except FileNotFoundError:
@@ -641,7 +649,7 @@ def main():
             # Each zone needs its own UDP port range (shairport-sync's AP2
             # timing/control/data channels); one per device for this run.
             udp_base = udp_bases.setdefault(name, UDP_PORT_BASE + 10 * len(udp_bases))
-            options = cast_stream_options(name)
+            options = cast_stream_options(name, cast.cast_info.model_name)
             sp_proc = start_shairport(name, fifo, sp_port, udp_base, options["receiver"])
             zone = {
                 "name": friendly,

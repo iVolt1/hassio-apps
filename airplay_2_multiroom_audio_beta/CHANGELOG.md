@@ -3,6 +3,17 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.229] - 2026-12-18 (beta)
+
+### Fixed
+
+- Cast groups (model "Google Cast Group") keep the Default Media Receiver:
+  they refuse to launch the Sendspin receiver, which left a group zone silent
+  and retrying every 5 s. `{"receiver": "sendspin"}` in its `-cast.json` still
+  tries it.
+- A Cast zone whose receiver fails to launch tries again after 5 s, then 10,
+  20 and so on up to a minute, instead of every 5 s.
+
 ## [0.228] - 2026-12-18 (beta)
 
 ### Changed
