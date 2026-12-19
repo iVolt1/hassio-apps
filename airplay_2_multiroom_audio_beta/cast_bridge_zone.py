@@ -885,7 +885,11 @@ def main():
         level=logging.INFO,
         format=f"%(asctime)s [{zone['name']}] %(levelname)s %(message)s",
     )
-    worker = CastZoneWorker(zone)
+    if zone.get("receiver") == "sendspin":
+        from cast_sendspin import SendspinZoneWorker
+        worker = SendspinZoneWorker(zone)
+    else:
+        worker = CastZoneWorker(zone)
     try:
         worker.run()
     except KeyboardInterrupt:

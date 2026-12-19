@@ -118,6 +118,10 @@ audio_backend_latency_offset_in_seconds = -0.25;
 
 The value is in seconds, and a negative value makes the zone play earlier. Because each zone has its own file, the offset applies only to that zone.
 
+**Cast zones play through the Sendspin Cast receiver.** The bridge launches a Sendspin receiver app on the Cast device (published from [iVolt1/cast](https://github.com/iVolt1/cast), app ID `FB2B8FD2`), pairs with it and sends it each chunk of audio with the time it is due. The receiver keeps its clock in step with the bridge's and plays each chunk on time, so a Cast zone plays in sync with the other zones. Its zone starts 0.6 s early (a latency offset of −0.6 s) to give the bridge time to get the audio there; an offset in the zone's `.custom` file is used instead, and must be −0.3 or less. The receiver's own output delay comes from the Cast model; to set it yourself, put `{"sync_delay_ms": 150}` (for example) in `<zone name>-cast.json` in the same folder, and restart the add-on.
+
+**To use the Default Media Receiver instead,** put `{"receiver": "default"}` in `<zone name>-cast.json`. A Cast device buffers a few seconds of the stream it loads there, so the zone plays behind the other rooms. With it, the following applies.
+
 **Cast zones set their own offset.** While a Cast zone plays, its bridge measures how far behind the Cast device plays (`Cast delay` lines in `<zone name>-bridge.log`) and keeps the result in `<zone name>-cast-delay.json` in the same folder. From the zone's next start, it plays that much early, up to 0.9 s: a sender gives only about a second of lead (an iPhone about 1.1 s), so a larger offset would cut off the start of each track. A Cast device that buffers more than that still plays behind the other rooms, by the difference. An offset set in the zone's `.custom` file is used instead. Delete the `.json` file to stop the automatic offset until the next measurement.
 
 ### MQTT and Home Assistant
