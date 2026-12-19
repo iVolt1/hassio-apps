@@ -113,6 +113,7 @@ COPY generate_airplay2_services.sh /usr/sbin/generate_airplay2_services.sh
 COPY run_stage2_hooks.sh /usr/sbin/run_stage2_hooks.sh
 COPY cast_bridge_manager.py /usr/sbin/cast_bridge_manager.py
 COPY cast_bridge_zone.py /usr/sbin/cast_bridge_zone.py
+COPY cast_sendspin.py /usr/sbin/cast_sendspin.py
 COPY sink_zone_manager.py /usr/sbin/sink_zone_manager.py
 COPY remap_sinks.py /usr/sbin/remap_sinks.py
 COPY panel_settings.py /usr/sbin/panel_settings.py

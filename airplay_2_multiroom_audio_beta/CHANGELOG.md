@@ -3,6 +3,26 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.228] - 2026-12-18 (beta)
+
+### Changed
+
+- Cast zones play through the Sendspin Cast receiver (app `FB2B8FD2`,
+  published from iVolt1/cast) instead of the Default Media Receiver. Each Cast
+  zone's bridge runs a Sendspin server on the zone's port, launches the
+  receiver, pairs with the token it reports and sends it each chunk with the
+  time it is due, so the zone plays in sync with the other zones instead of
+  about 3 s behind. shairport-sync starts the zone's audio 0.6 s early to give
+  the bridge time to get it there. The receiver's output delay comes from the
+  Cast model, or from `sync_delay_ms` in the zone's `-cast.json`.
+- `{"receiver": "default"}` in a zone's `-cast.json` keeps the Default Media
+  Receiver, with its measured-delay offset (0.225 to 0.227).
+
+### Added
+
+- `tools/cast_sendspin_test.py`, the standalone test that plays a tone through
+  the receiver and reports its sync error (not part of the image).
+
 ## [0.227] - 2026-12-18 (beta)
 
 ### Added
