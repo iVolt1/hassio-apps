@@ -486,7 +486,14 @@ def make_stream_handler(pcm: PcmBroadcast, zone_name: str, format_spec: dict,
 
 
 class CastZoneWorker:
-    def __init__(self, zone: dict):
+    def __init__(self, zone: dict, pcm: "PcmBroadcast | None" = None):
+        """
+        A zone that plays through the Default Media Receiver.
+
+        :param zone: The zone's settings from the manager.
+        :param pcm: The zone's FIFO reader, if one is running already (a
+            Sendspin zone falling back to this receiver); else one is made.
+        """
         self.name = zone["name"]
         self.fifo = zone["fifo"]
         self.chromecast_name = zone.get("chromecast_name")
@@ -508,7 +515,8 @@ class CastZoneWorker:
         # offset at the zone's next start
         self._delay_file = zone.get("delay_file")
 
-        self._pcm = PcmBroadcast(self.fifo, self.name)
+        self._pcm = pcm or PcmBroadcast(self.fifo, self.name)
+        self._pcm_started = pcm is not None
         self._httpd = None
         self._stop = threading.Event()
         # AirPlay volume, applied as the Cast device's own volume (see
@@ -745,7 +753,8 @@ class CastZoneWorker:
             return False
 
     def run(self):
-        self._pcm.start()
+        if not self._pcm_started:
+            self._pcm.start()
         self._start_http()
         threading.Thread(target=self._watch_volume, daemon=True,
                          name=f"volume-{self.name}").start()

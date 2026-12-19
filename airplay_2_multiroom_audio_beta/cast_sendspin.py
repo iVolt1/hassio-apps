@@ -12,7 +12,10 @@ it arrives. The receiver keeps its clock in step with this server's and plays
 each chunk at its time, so the zone plays in sync with the other AirPlay
 zones instead of a few seconds behind them.
 
-Run by cast_bridge_zone.py for zones whose receiver is "sendspin".
+Run by cast_bridge_zone.py for zones whose receiver is "sendspin". If the
+receiver cannot be started on the device (it refuses the app, the app cannot
+play audio there, or it never connects), the zone plays through the Default
+Media Receiver instead until it restarts.
 """
 
 import asyncio
@@ -93,6 +96,7 @@ class ReceiverChannel(BaseController):
 
 class SendspinZoneWorker:
     def __init__(self, zone: dict):
+        self._zone = zone
         self.name = zone["name"]
         self.chromecast_name = zone.get("chromecast_name")
         self.chromecast_host = zone.get("chromecast_host")
@@ -112,6 +116,9 @@ class SendspinZoneWorker:
 
         self._pcm = PcmBroadcast(zone["fifo"], self.name)
         self._stop = threading.Event()
+        # set when this zone stops, or stops using the Sendspin receiver
+        self._done = threading.Event()
+        self._fallback = None  # the Default Media Receiver worker, once falling back
         self._volume_file = Path(zone["fifo"]).with_suffix(".volume")
         self._volume = None
         self._cast = None
@@ -122,12 +129,14 @@ class SendspinZoneWorker:
         self._loop = None
         self._sync_errors = []
         self._receiver_state = None
+        self._receiver_message = None
 
     # -- receiver status ------------------------------------------------
     def on_receiver_status(self, data: dict):
         state = data.get("state")
         if state != self._receiver_state:
             self._receiver_state = state
+            self._receiver_message = data.get("message")
             log.info("[%s] Receiver %s%s", self.name, state,
                      f": {data['message']}" if data.get("message") else "")
         info = data.get("syncInfo") or {}
@@ -150,7 +159,7 @@ class SendspinZoneWorker:
             except OSError:
                 return None
         seen = mtime()
-        while not self._stop.wait(0.1):
+        while not self._done.wait(0.1):
             now = mtime()
             if now is None or now == seen:
                 continue
@@ -229,6 +238,9 @@ class SendspinZoneWorker:
             "codecs": [self.codec], "receiverLogLevel": "info"})
         deadline = time.monotonic() + CONNECT_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
+            if self._receiver_state == "error":
+                # e.g. a Nest Mini: "Audio output is not supported on this Cast device."
+                raise RuntimeError(f"the receiver stopped: {self._receiver_message}")
             client = self._server.get_client(client_id)
             if (client is not None and client.is_paired and client.connection is not None
                     and any(r.startswith("player") for r in client.negotiated_role_ids)):
@@ -272,17 +284,17 @@ class SendspinZoneWorker:
         time each read arrived (on the Sendspin server's clock)."""
         entry = self._pcm.subscribe()
         try:
-            while not self._stop.is_set():
+            while not self._done.is_set():
                 # (Broadcast.read_one waits on until data comes, whatever its timeout)
                 with entry["cond"]:
                     if not entry["q"]:
                         entry["cond"].wait(GAP_SECONDS)
                     chunk = entry["q"].pop(0) if entry["q"] else None
-                if chunk is None:
-                    loop.call_soon_threadsafe(queue.put_nowait, (None, 0))
-                    continue
-                loop.call_soon_threadsafe(queue.put_nowait,
-                                          (chunk, self._server.clock.now_us()))
+                item = (chunk, self._server.clock.now_us()) if chunk else (None, 0)
+                try:
+                    loop.call_soon_threadsafe(queue.put_nowait, item)
+                except RuntimeError:  # the loop closed: the zone fell back or stopped
+                    break
         finally:
             self._pcm.unsubscribe(entry)
 
@@ -376,8 +388,7 @@ class SendspinZoneWorker:
         threading.Thread(target=self._reader, args=(loop, queue), daemon=True,
                          name=f"pcm-{self.name}").start()
         last_report = time.monotonic()
-        retry = 5  # seconds between failed launches, doubling up to a minute
-        while not self._stop.is_set():
+        while not self._done.is_set():
             chunk, _ = await queue.get()
             if time.monotonic() - last_report > SYNC_REPORT_SECONDS:
                 last_report = time.monotonic()
@@ -388,29 +399,41 @@ class SendspinZoneWorker:
             # timing starts with the next ones once the receiver is ready
             try:
                 client = self._ready_client() or await self._launch_and_pair(loop)
-            except Exception:
-                log.exception("[%s] Could not start the Sendspin receiver; trying again "
-                              "in %d s", self.name, retry)
-                self._cast = None
-                await asyncio.sleep(retry)
-                retry = min(retry * 2, 60)
-                while not queue.empty():  # audio from the wait is stale
-                    queue.get_nowait()
-                continue
-            retry = 5
+            except Exception as exc:
+                log.warning("[%s] Could not start the Sendspin receiver (%s); playing "
+                            "through the Default Media Receiver until the zone restarts",
+                            self.name, exc, exc_info=not isinstance(exc, RuntimeError))
+                await self._stop_sendspin()
+                return True
             while not queue.empty():  # audio that arrived while launching is stale
                 queue.get_nowait()
             try:
                 await self._play_session(client, queue)
             except Exception:
                 log.exception("[%s] Streaming to the receiver failed", self.name)
+        return False
+
+    async def _stop_sendspin(self):
+        """Stops the Sendspin side: threads, server (freeing the port) and Cast connection."""
+        self._done.set()
+        await self._server.close()
+        await self._server.stop_server()
+        cast, self._cast = self._cast, None
+        if cast is not None:
+            await asyncio.to_thread(cast.disconnect, 5)
 
     def run(self):
         self._pcm.start()
         threading.Thread(target=self._watch_volume, daemon=True,
                          name=f"volume-{self.name}").start()
-        asyncio.run(self._main())
+        if asyncio.run(self._main()) and not self._stop.is_set():
+            # the FIFO reader carries on, so the session keeps its audio
+            self._fallback = CastZoneWorker(self._zone, pcm=self._pcm)
+            self._fallback.run()
 
     def stop(self):
         self._stop.set()
+        self._done.set()
+        if self._fallback is not None:
+            self._fallback.stop()
         self._pcm.stop()
