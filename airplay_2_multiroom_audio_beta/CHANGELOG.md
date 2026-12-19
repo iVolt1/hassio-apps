@@ -3,6 +3,16 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.233] - 2026-12-19 (beta)
+
+### Fixed
+
+- A Cast stereo pair played nothing: it advertises its name twice, from the
+  speaker (port 8009) and from the pair (port 32xxx), and the manager took
+  each for a move to a new address and restarted the zone's bridge on every
+  check, every 10 s. A zone now counts as moved only when the same Cast device
+  (the same ID) turns up at a new address.
+
 ## [0.232] - 2026-12-19 (beta)
 
 ### Fixed
