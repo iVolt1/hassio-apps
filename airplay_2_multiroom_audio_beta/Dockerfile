@@ -1,10 +1,15 @@
 FROM ghcr.io/home-assistant/base:latest AS nqptp-builder
 RUN apk add --no-cache build-base git autoconf automake libtool pkgconfig
 WORKDIR /tmp
+# nqptp serves 16 shairport-sync instances and frees a slot only when it exits;
+# every zone name started since the add-on started takes one, and zones past
+# the 16th start in AirPlay 1 mode ("NQPTP service not found"). Allow 64.
 RUN git clone https://github.com/mikebrady/nqptp.git && \
     cd nqptp && \
     git switch development && \
     sed -i 's|#include <linux/if_packet.h>|#include <netpacket/packet.h>|' nqptp-utilities.c && \
+    grep -q '^#define MAX_CLIENTS 16$' nqptp.h && \
+    sed -i 's/^#define MAX_CLIENTS 16$/#define MAX_CLIENTS 64/' nqptp.h && \
     autoreconf -fi && \
     CFLAGS="-DCONFIG_FOR_LINUX" ./configure && \
     make -j$(nproc) && \
