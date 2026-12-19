@@ -121,9 +121,15 @@ class SendspinZoneWorker:
         self._token = None
         self._loop = None
         self._sync_errors = []
+        self._receiver_state = None
 
     # -- receiver status ------------------------------------------------
     def on_receiver_status(self, data: dict):
+        state = data.get("state")
+        if state != self._receiver_state:
+            self._receiver_state = state
+            log.info("[%s] Receiver %s%s", self.name, state,
+                     f": {data['message']}" if data.get("message") else "")
         info = data.get("syncInfo") or {}
         if data.get("state") == "playing" and info.get("syncErrorMs") is not None:
             self._sync_errors.append(float(info["syncErrorMs"]))
@@ -188,7 +194,13 @@ class SendspinZoneWorker:
         cast = self._cast
         log.info("[%s] Launching the Sendspin receiver (%s) on %s", self.name, self.app_id,
                  self.chromecast_name)
-        await asyncio.to_thread(cast.start_app, self.app_id, True, 20)
+        try:
+            await asyncio.to_thread(cast.start_app, self.app_id, True, 20)
+        except pychromecast.error.RequestFailed:
+            failure = cast.socket_client.receiver_controller.launch_failure
+            reason = getattr(failure, "reason", None) or "no reason given"
+            raise RuntimeError(f"{self.chromecast_name} refused to launch the receiver "
+                               f"({reason})") from None
         for attempt in range(5):
             future = self._channel.new_identity_future()
             await asyncio.to_thread(self._channel.send_message, {"type": "identify"})
@@ -208,10 +220,13 @@ class SendspinZoneWorker:
         self._token = token
 
         ip = local_ip_for_route_to(self.chromecast_host)
+        self._receiver_state = None
+        log.info("[%s] Receiver identity %s…; sending it ws://%s:%d", self.name,
+                 client_id[:12], ip, self.port)
         await asyncio.to_thread(self._channel.send_message, {
             "type": "config", "serverUrl": f"ws://{ip}:{self.port}",
             "playerName": f"{self.name} (AirPlay)", "syncDelay": self.sync_delay_ms,
-            "codecs": [self.codec], "receiverLogLevel": "warn"})
+            "codecs": [self.codec], "receiverLogLevel": "info"})
         deadline = time.monotonic() + CONNECT_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             client = self._server.get_client(client_id)
