@@ -3,6 +3,20 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.234] - 2026-12-19 (beta)
+
+### Fixed
+
+- After the add-on restarted, a Chromecast Audio could take about 50 s to
+  start and then played through the Default Media Receiver instead of
+  Sendspin. The Sendspin receiver was still running on the speaker and
+  reconnected by itself before the bridge knew its ID, so it was never paired,
+  and it ignores being sent the same server address again. The bridge now
+  pairs with a receiver that is already connected.
+- A Cast delay is saved for the next start only when its measurements agree
+  (within 0.25 s) and it is under 5 s. Readings taken while a speaker was
+  falling behind (up to 30 s) were being saved.
+
 ## [0.233] - 2026-12-19 (beta)
 
 ### Fixed
