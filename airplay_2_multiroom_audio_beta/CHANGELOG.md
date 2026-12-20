@@ -3,6 +3,15 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.235] - 2026-12-20 (beta)
+
+### Changed
+
+- Cast zones on the Default Media Receiver (groups, stereo pairs, Nest Minis)
+  stream FLAC by default instead of WAV: lossless at about half the bitrate,
+  which suits speakers on Wi-Fi. `{"stream_format": "wav"}` in the zone's
+  `-cast.json` brings WAV back.
+
 ## [0.234] - 2026-12-19 (beta)
 
 ### Fixed

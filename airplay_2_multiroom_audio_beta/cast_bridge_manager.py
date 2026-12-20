@@ -356,8 +356,8 @@ def cast_stream_options(name: str, model: str = "") -> dict:
     Sendspin Cast receiver, in sync with the other zones) or "default" (the
     Default Media Receiver, a few seconds behind). For "sendspin",
     "sync_delay_ms" sets the receiver's output delay (default: by Cast model).
-    For "default", "stream_format" (wav, flac or mp3) and "stream_type" (LIVE
-    or BUFFERED) set the stream it loads.
+    For "default", "stream_format" (flac, the default, wav or mp3) and
+    "stream_type" (LIVE or BUFFERED) set the stream it loads.
 
     A Cast group or Nest Mini defaults to "default": groups refuse to launch
     other apps, and a Nest Mini cannot play the Sendspin receiver's audio.

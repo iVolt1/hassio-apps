@@ -113,11 +113,12 @@ ENCODED_CHUNK_SIZE = 4096
 # multi-gigabyte leak in production.
 STREAM_READ_TIMEOUT_SECONDS = 20
 
-# See the module docstring's "Architecture note" for why WAV is now
+# See the module docstring's "Architecture note" for why WAV and FLAC are
 # safe to use (each HTTP connection gets its own fresh ffmpeg process,
-# so it always gets a fresh header) and why it's the default (stable
-# network, avoids MP3's encoder delay).
-STREAM_FORMAT = "wav"
+# so it always gets a fresh header). FLAC is the default: Cast devices are
+# usually on Wi-Fi, and it is lossless at about half WAV's bitrate without
+# MP3's encoder delay.
+STREAM_FORMAT = "flac"
 FORMAT_SPECS = {
     # -sample_fmt s32 pins the FLAC encoder to full 32-bit passthrough
     # of shairport-sync's native AP2 S32_LE output — without it,
