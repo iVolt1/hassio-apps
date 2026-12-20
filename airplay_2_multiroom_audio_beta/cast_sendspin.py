@@ -236,6 +236,12 @@ class SendspinZoneWorker:
             "type": "config", "serverUrl": f"ws://{ip}:{self.port}",
             "playerName": f"{self.name} (AirPlay)", "syncDelay": self.sync_delay_ms,
             "codecs": [self.codec], "receiverLogLevel": "info"})
+        client = self._server.get_client(client_id)
+        if client is not None and client.connection is not None and not client.is_paired:
+            # Still running from before the add-on restarted, it reconnected by
+            # itself before we knew its id, and it ignores a config with the same URL.
+            log.info("[%s] The receiver is already connected; pairing with it", self.name)
+            self._loop.create_task(self._pair(client_id))
         deadline = time.monotonic() + CONNECT_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             if self._receiver_state == "error":

@@ -150,6 +150,10 @@ FETCH_TIMEOUT_SECONDS = 8
 DELAY_POLL_SECONDS = 2
 DELAY_SETTLE_SECONDS = 10
 DELAY_REPORT_SAMPLES = 30
+# A report is kept for the next start only when its measurements agree and the
+# device is not falling behind the live stream (a delay that keeps growing).
+DELAY_SAVE_MAX_SPREAD_SECONDS = 0.25
+DELAY_SAVE_MAX_SECONDS = 5.0
 
 
 class StreamTimeline:
@@ -557,7 +561,9 @@ class CastZoneWorker:
         median = statistics.median(d)
         log.info("[%s] Cast delay %.2f s (median of %d, %.2f-%.2f s; %s)", self.name,
                  median, len(d), min(d), max(d), why)
-        if why == "while playing" and self._delay_file:
+        if (why == "while playing" and self._delay_file
+                and max(d) - min(d) <= DELAY_SAVE_MAX_SPREAD_SECONDS
+                and median <= DELAY_SAVE_MAX_SECONDS):
             self._save_delay(median)
 
     def _save_delay(self, delay: float):
