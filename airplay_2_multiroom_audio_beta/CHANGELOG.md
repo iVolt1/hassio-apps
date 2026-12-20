@@ -3,6 +3,19 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.237] - 2026-12-20 (beta)
+
+### Changed
+
+- Removed the 0.236 shairport-sync patch that refused a stream SETUP without a
+  session key. iOS did reconnect at once, but it then waited for playback to be
+  started again before sending the stream, so it still took two tries.
+- shairport-sync is built with its experimental MediaRemote relay
+  (`--with-mrp-relay`), to find out whether iPhones support relay. A zone's
+  ap2 log shows "senderSupportsRelay is missing" (or "false") when the iPhone
+  does not, and "TCP Remote Control event port opened" when an iPhone, iPad or
+  Mac opens a remote-control connection.
+
 ## [0.236] - 2026-12-20 (beta)
 
 ### Fixed (test)
