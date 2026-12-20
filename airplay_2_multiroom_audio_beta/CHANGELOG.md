@@ -3,6 +3,18 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.236] - 2026-12-20 (beta)
+
+### Fixed (test)
+
+- Picking a speaker on an iPhone that was already playing could give silence
+  until playback was stopped and started: iOS sent the stream SETUP without the
+  session key (shk), and shairport-sync accepted a session it couldn't decrypt.
+  shairport-sync is now patched to refuse that SETUP and close the connection,
+  so that iOS opens a new one that has the key
+  (see mikebrady/shairport-sync#2238). The log shows "no session key (shk) in
+  the stream setup. Refusing it" when this happens.
+
 ## [0.235] - 2026-12-20 (beta)
 
 ### Changed

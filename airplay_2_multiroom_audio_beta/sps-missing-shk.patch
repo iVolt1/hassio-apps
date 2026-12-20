@@ -1,0 +1,23 @@
+diff --git a/rtsp.c b/rtsp.c
+index 2ebd79f..eabe3d1 100644
+--- a/rtsp.c
++++ b/rtsp.c
+@@ -2910,7 +2910,17 @@ void handle_setup_2(rtsp_conn_info *conn, rtsp_message *req, rtsp_message *resp)
+         pthread_rwlock_rdlock(&principal_conn_lock);
+         int has_play_lock = (principal_conn == conn);
+         pthread_rwlock_unlock(&principal_conn_lock);
+-        if (has_play_lock) {
++        if (has_play_lock &&
++            plist_dict_get_item(plist_array_get_item(streams, 0), "shk") == NULL) {
++          // Without the session key the audio can't be decrypted. Refuse the SETUP and
++          // close the connection: iOS then opens a new connection, whose SETUP has the key,
++          // instead of playing to a session that stays silent.
++          warn("Connection %d: SETUP: no session key (shk) in the stream setup. Refusing it and "
++               "closing the connection so that the client starts a new session.",
++               conn->connection_number);
++          resp->respcode = 500; // Internal Server Error
++          conn->stop = 1;
++        } else if (has_play_lock) {
+           if (ptp_shm_interface_open() !=
+               0) // it should be open already, but just in case it isn't...
+             die("Can not access the NQPTP service. Has it stopped running?");
