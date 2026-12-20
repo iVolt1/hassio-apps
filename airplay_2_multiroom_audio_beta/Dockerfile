@@ -62,18 +62,15 @@ COPY sps-ssrc0-fallback.patch /tmp/sps-ssrc0-fallback.patch
 # Pinned to 5.8.1 (bedd89d4, "Fix over-zealous setup stage checking"; the
 # 5.8.1 tag itself still points at the 5.8 commit, without that fix), so a
 # rebuild can't pull in untested upstream changes. Built with the blockaudio
-# backend, which the AirPlay 1 bridge reads.
-# Local patch: an iOS stream SETUP without a session key (shk) can't be decrypted,
-# so refuse it and close the connection; iOS then opens a new one that has the key.
-# See mikebrady/shairport-sync#2238.
-COPY sps-missing-shk.patch /tmp/sps-missing-shk.patch
+# backend, which the AirPlay 1 bridge reads. Built with the (experimental)
+# MediaRemote relay, to see whether iPhones support relay and open remote-control
+# connections (see mikebrady/shairport-sync#2238).
 ARG SPS_COMMIT=bedd89d4a28759fe690bca5292192d2a774e9b06
 RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
 #RUN git clone --depth 1 --branch 5.6.3 https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
     cd shairport-sync-ap2 && \
     git checkout ${SPS_COMMIT} && \
     #git apply /tmp/sps-ssrc0-fallback.patch && \
-    git apply /tmp/sps-missing-shk.patch && \
     autoreconf -fi && \
     ./configure \
         --prefix=/usr \
@@ -87,6 +84,7 @@ RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2
         --with-blockaudio \
         --with-metadata \
         --with-mqtt-client \
+        --with-mrp-relay \
         CFLAGS="-DCONFIG_FOR_LINUX" && \
     make -j$(nproc) && \
     strip shairport-sync && \
