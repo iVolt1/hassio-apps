@@ -3,6 +3,14 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.238] - 2026-12-20 (beta)
+
+### Changed
+
+- shairport-sync is built without the MediaRemote relay again. The 0.237 test
+  answered its question: the iPhone sessions that arrive without a session key
+  also lack `senderSupportsRelay`, so the relay can't be used to restart them.
+
 ## [0.237] - 2026-12-20 (beta)
 
 ### Changed
