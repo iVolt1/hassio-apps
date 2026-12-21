@@ -1,10 +1,15 @@
 FROM ghcr.io/home-assistant/base:latest AS nqptp-builder
 RUN apk add --no-cache build-base git autoconf automake libtool pkgconfig
 WORKDIR /tmp
+# nqptp serves 16 shairport-sync instances and frees a slot only when it exits;
+# every zone name started since the add-on started takes one, and zones past
+# the 16th start in AirPlay 1 mode ("NQPTP service not found"). Allow 64.
 RUN git clone https://github.com/mikebrady/nqptp.git && \
     cd nqptp && \
     git switch development && \
     sed -i 's|#include <linux/if_packet.h>|#include <netpacket/packet.h>|' nqptp-utilities.c && \
+    grep -q '^#define MAX_CLIENTS 16$' nqptp.h && \
+    sed -i 's/^#define MAX_CLIENTS 16$/#define MAX_CLIENTS 64/' nqptp.h && \
     autoreconf -fi && \
     CFLAGS="-DCONFIG_FOR_LINUX" ./configure && \
     make -j$(nproc) && \
@@ -50,20 +55,14 @@ RUN apk add --no-cache \
     avahi-dev libplist-dev libsodium-dev libgcrypt-dev \
     util-linux-dev ffmpeg-dev xxd libplist-util ca-certificates mosquitto-dev
 WORKDIR /tmp
-# Pinned to the 5.6.3 release, plus a local patch: for senders that send SSRC 0 on
-# buffered AirPlay 2 packets (Music Assistant's cliairplay), take the audio format from
-# the stream SETUP's audioFormat instead. See mikebrady/shairport-sync#2319.
-COPY sps-ssrc0-fallback.patch /tmp/sps-ssrc0-fallback.patch
-# Pinned to 5.8.1 (bedd89d4, "Fix over-zealous setup stage checking"; the
-# 5.8.1 tag itself still points at the 5.8 commit, without that fix), so a
-# rebuild can't pull in untested upstream changes. Built with the blockaudio
-# backend, which the AirPlay 1 bridge reads.
-ARG SPS_COMMIT=bedd89d4a28759fe690bca5292192d2a774e9b06
+# Pinned to the 5.9 release tag, so a rebuild can't pull in untested upstream
+# changes; SPS_TAG picks another release. Built with the blockaudio backend,
+# which the AirPlay 1 bridge reads. From 5.9 the MediaRemote relay is included
+# by default with AirPlay 2.
+ARG SPS_TAG=5.9
 RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
-#RUN git clone --depth 1 --branch 5.6.3 https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
     cd shairport-sync-ap2 && \
-    git checkout ${SPS_COMMIT} && \
-    #git apply /tmp/sps-ssrc0-fallback.patch && \
+    git checkout -q "${SPS_TAG}" && \
     autoreconf -fi && \
     ./configure \
         --prefix=/usr \
@@ -113,6 +112,7 @@ COPY generate_airplay2_services.sh /usr/sbin/generate_airplay2_services.sh
 COPY run_stage2_hooks.sh /usr/sbin/run_stage2_hooks.sh
 COPY cast_bridge_manager.py /usr/sbin/cast_bridge_manager.py
 COPY cast_bridge_zone.py /usr/sbin/cast_bridge_zone.py
+COPY cast_sendspin.py /usr/sbin/cast_sendspin.py
 COPY sink_zone_manager.py /usr/sbin/sink_zone_manager.py
 COPY remap_sinks.py /usr/sbin/remap_sinks.py
 COPY panel_settings.py /usr/sbin/panel_settings.py

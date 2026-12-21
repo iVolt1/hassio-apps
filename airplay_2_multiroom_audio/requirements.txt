@@ -8,3 +8,7 @@ pychromecast>=14.0.0
 zeroconf>=0.130.0
 # mqtt_zone.py: Home Assistant buttons for each zone (MQTT discovery).
 paho-mqtt>=2.0
+# cast_sendspin.py: a Sendspin server per Cast zone, for the Sendspin Cast
+# receiver. Its wheels (av, numpy, pillow among them) come for musllinux on
+# amd64 and aarch64.
+aiosendspin[server]==14.0.0

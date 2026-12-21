@@ -3,6 +3,67 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.07] - 2026-12-21
+
+Tested as beta 0.222–0.240.
+
+### Changed
+
+- Cast zones play through the Sendspin Cast receiver (app `FB2B8FD2`,
+  published from iVolt1/cast) instead of the Default Media Receiver. Each
+  zone's bridge runs a Sendspin server, launches the receiver, pairs with it
+  and sends each chunk with the time it is due, so a Cast zone plays in step
+  with the other zones instead of seconds behind. The zone starts 0.6 s early
+  to give the bridge time to get the audio there.
+- Cast groups, stereo pairs and Google Nest Minis keep the Default Media
+  Receiver: groups and pairs refuse other apps, and a Nest Mini has no Web
+  Audio to play the receiver with. If the receiver can't be started on any
+  other device, the zone plays through the Default Media Receiver until the
+  add-on restarts, and the bridge log says why.
+- On the Default Media Receiver, Cast zones stream 24-bit FLAC instead of
+  16-bit WAV: lossless at about half the bitrate, which suits speakers on
+  Wi-Fi.
+- A Cast zone's AirPlay volume sets the Cast device's own volume, so changes
+  take effect at once instead of after the device's buffer.
+- shairport-sync 5.9 (from 5.8.1-dev), pinned to its release tag. It includes
+  security fixes in session setup and pairing, and its MediaRemote relay is
+  now built in by default. In testing with it (and an updated Spotify app),
+  picking a zone on an iPhone that is already playing no longer starts silent.
+
+### Added
+
+- Per-zone Cast settings in `/config/shairport-sync/config/<zone>-cast.json`:
+  `receiver` (`sendspin` or `default`), `sync_delay_ms` for the Sendspin
+  receiver, and `stream_format` (`flac`, `wav`, `mp3`) and `stream_type`
+  (`LIVE`, `BUFFERED`) for the Default Media Receiver.
+- On the Default Media Receiver, each Cast zone measures how far behind its
+  device plays (`Cast delay` lines in its bridge log), saves steady readings to
+  `<zone>-cast-delay.json`, and from its next start plays that much early, up
+  to 0.9 s. A latency offset in the zone's `.custom` file is used instead.
+
+### Fixed
+
+- Zones past the 16th started in AirPlay 1 mode, without a checkbox in the
+  iPhone's speaker list. nqptp keeps a zone's place until the add-on
+  restarts, so switching zones on and off or renaming them used places up
+  too. It now has room for 64 zones instead of 16.
+- A Cast stereo pair played nothing: it advertises its name from both the
+  speaker and the pair, and each was taken for a move, restarting its bridge
+  every 10 s. A zone now counts as moved only when the same Cast device turns
+  up at a new address.
+- Cast zones staying silent while the sender showed them playing, when the
+  device had closed its receiver app: the bridge now checks that the device
+  fetches the stream within 8 s and relaunches the app if not.
+- After the add-on restarted, a Chromecast Audio could take about 50 s to
+  start and then play through the Default Media Receiver, because its Sendspin
+  receiver reconnected before the bridge knew it. The bridge now pairs with a
+  receiver that is already connected.
+
+### Removed
+
+- The unused SSRC-0 shairport-sync patch (5.9 handles unrecognised SSRCs
+  itself).
+
 ## [3.06] - 2026-12-18
 
 Tested as beta 0.221.
