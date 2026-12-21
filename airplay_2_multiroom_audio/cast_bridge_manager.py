@@ -342,7 +342,153 @@ def custom_name(custom_file: Path):
     return re.sub(r'\\(.)', r'\1', m.group(1)) if m else None
 
 
-def start_shairport(name: str, fifo: str, port: int, udp_port_base: int) -> subprocess.Popen:
+# Cast groups (and stereo pairs) refuse to launch custom receiver apps, and a
+# Nest Mini runs it but has no Web Audio to play it with, so these keep the
+# Default Media Receiver unless their -cast.json says otherwise.
+CAST_GROUP_MODEL = "Google Cast Group"
+DEFAULT_RECEIVER_MODELS = {CAST_GROUP_MODEL, "Google Nest Mini"}
+
+
+def cast_stream_options(name: str, model: str = "") -> dict:
+    """
+    A Cast zone's settings from /config/shairport-sync/config/<name>-cast.json,
+    read when the zone starts. "receiver" is "sendspin" (the default: the
+    Sendspin Cast receiver, in sync with the other zones) or "default" (the
+    Default Media Receiver, a few seconds behind). For "sendspin",
+    "sync_delay_ms" sets the receiver's output delay (default: by Cast model).
+    For "default", "stream_format" (flac, the default, wav or mp3) and
+    "stream_type" (LIVE or BUFFERED) set the stream it loads.
+
+    A Cast group or Nest Mini defaults to "default": groups refuse to launch
+    other apps, and a Nest Mini cannot play the Sendspin receiver's audio.
+
+    :param name: The zone's system name.
+    :param model: The Cast device's model name.
+    """
+    path = CONFIG_DIR / f"{name}-cast.json"
+    out = {"receiver": "default" if model in DEFAULT_RECEIVER_MODELS else "sendspin"}
+    try:
+        raw = json.loads(path.read_text())
+    except FileNotFoundError:
+        return out
+    except (OSError, ValueError) as exc:
+        log.warning("Ignoring %s: %s", path, exc)
+        return out
+    if not isinstance(raw, dict):
+        log.warning("Ignoring %s: not a JSON object", path)
+        return out
+    receiver = str(raw.get("receiver", "")).strip().lower()
+    if receiver in ("sendspin", "default"):
+        out["receiver"] = receiver
+    elif receiver:
+        log.warning("%s: receiver must be sendspin or default, not %r", path, receiver)
+    if "sync_delay_ms" in raw:
+        try:
+            out["sync_delay_ms"] = int(raw["sync_delay_ms"])
+        except (TypeError, ValueError):
+            log.warning("%s: sync_delay_ms must be a whole number of ms", path)
+    fmt = str(raw.get("stream_format", "")).strip().lower()
+    typ = str(raw.get("stream_type", "")).strip().upper()
+    if fmt in ("wav", "flac", "mp3"):
+        out["stream_format"] = fmt
+    elif fmt:
+        log.warning("%s: stream_format must be wav, flac or mp3, not %r", path, fmt)
+    if typ in ("LIVE", "BUFFERED"):
+        out["stream_type"] = typ
+    elif typ:
+        log.warning("%s: stream_type must be LIVE or BUFFERED, not %r", path, typ)
+    log.info("Cast settings for '%s' from %s: %s", name, path.name, out)
+    return out
+
+
+# A negative latency offset makes shairport-sync play that much earlier,
+# which only works within the lead time the sender gives (an iPhone about
+# 1.1 s), so the measured Cast delay is offset only up to this much.
+CAST_OFFSET_CAP_SECONDS = 0.9
+
+
+def cast_delay_file(name: str) -> Path:
+    """Where cast_bridge_zone.py keeps the zone's last measured Cast delay."""
+    return CONFIG_DIR / f"{name}-cast-delay.json"
+
+
+# How early shairport-sync starts a Sendspin zone's audio: the time the
+# bridge has to get each chunk to the receiver before it is due. Within the
+# lead an iPhone gives (about 1.1 s), and above the receiver's ~0.3 s minimum.
+SENDSPIN_LEAD_SECONDS = 0.6
+_OFFSET_SETTING = re.compile(
+    r'^\s*audio_backend_latency_offset_in_seconds\s*=\s*([-+]?[0-9.]+)', re.M)
+
+
+def custom_offset(custom_file: Path) -> float | None:
+    """The latency offset the zone's custom file sets, if it sets one."""
+    try:
+        m = _OFFSET_SETTING.search(custom_file.read_text())
+    except OSError:
+        return None
+    return float(m.group(1)) if m else None
+
+
+def sendspin_lead(name: str) -> float:
+    """
+    How early a Sendspin zone's audio leaves shairport-sync: the custom
+    file's latency offset if it sets one, else SENDSPIN_LEAD_SECONDS.
+
+    :param name: The zone's system name.
+    """
+    offset = custom_offset(CONFIG_DIR / f"{name}-ap2.custom")
+    if offset is None:
+        return SENDSPIN_LEAD_SECONDS
+    if offset > -0.3:
+        log.warning("'%s': its custom latency offset %.2f s leaves the Sendspin receiver "
+                    "too little time; use -0.3 or less", name, offset)
+    return max(-offset, 0.0)
+
+
+def cast_offset_line(name: str, custom_file: Path, receiver: str = "default") -> str:
+    """
+    A latency offset line for the zone. For a Sendspin zone it starts the
+    audio SENDSPIN_LEAD_SECONDS early; for the Default Media Receiver, early
+    by its measured Cast delay, capped at CAST_OFFSET_CAP_SECONDS. Empty if
+    the custom file sets an offset of its own (libconfig rejects a setting
+    defined twice), or if no delay has been measured yet.
+
+    :param name: The zone's system name.
+    :param custom_file: The zone's -ap2.custom file.
+    :param receiver: "sendspin" or "default".
+    """
+    if custom_offset(custom_file) is not None:
+        log.info("'%s': latency offset set in %s; using it", name, custom_file.name)
+        return ""
+    if receiver == "sendspin":
+        return f"  audio_backend_latency_offset_in_seconds = -{SENDSPIN_LEAD_SECONDS:.3f};\n"
+    path = cast_delay_file(name)
+    try:
+        delay = float(json.loads(path.read_text())["delay_s"])
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("Ignoring %s: %s", path, exc)
+        return ""
+    offset = min(delay, CAST_OFFSET_CAP_SECONDS)
+    if offset < 0.05:
+        return ""
+    log.info("'%s': measured Cast delay %.2f s; starting its audio %.2f s early "
+             "(latency offset -%.2f s)", name, delay, offset, offset)
+    return f"  audio_backend_latency_offset_in_seconds = -{offset:.3f};\n"
+
+
+def volume_file(fifo: str) -> str:
+    """Where a Cast zone's shairport-sync writes each AirPlay volume (dB,
+    -30..0, -144 for mute) for cast_bridge_zone.py to set on the Cast
+    device. The audio itself stays at full scale (ignore_volume_control),
+    so a volume change takes effect at once instead of after the Cast
+    device's playback buffer."""
+    return str(Path(fifo).with_suffix(".volume"))
+
+
+def start_shairport(name: str, fifo: str, port: int, udp_port_base: int,
+                    receiver: str = "default") -> subprocess.Popen:
     PIPE_DIR.mkdir(parents=True, exist_ok=True)
     if not os.path.exists(fifo):
         os.mkfifo(fifo)
@@ -362,6 +508,7 @@ def start_shairport(name: str, fifo: str, port: int, udp_port_base: int) -> subp
         name_line = f'  name = "{escaped}";\n'
 
     iface_line = f'  interface = "{AIRPLAY_INTERFACE}";\n' if AIRPLAY_INTERFACE else ""
+    offset_line = cast_offset_line(name, custom_file, receiver)
     config_file.write_text(f"""\
 general :
 {{
@@ -372,7 +519,9 @@ general :
   audio_backend_buffer_desired_length_in_seconds = 0.1;
   audio_decoded_buffer_desired_length_in_seconds = 0.35;
   audio_backend_buffer_interpolation_threshold_in_seconds = 0.05;
-  @include "{custom_file}"
+  ignore_volume_control = "yes";
+  run_this_when_volume_is_set = "/bin/sh -c 'echo $1 > {volume_file(fifo)}' cast_volume";
+{offset_line}  @include "{custom_file}"
 }};
 sessioncontrol :
 {{
@@ -503,7 +652,8 @@ def main():
             # Each zone needs its own UDP port range (shairport-sync's AP2
             # timing/control/data channels); one per device for this run.
             udp_base = udp_bases.setdefault(name, UDP_PORT_BASE + 10 * len(udp_bases))
-            sp_proc = start_shairport(name, fifo, sp_port, udp_base)
+            options = cast_stream_options(name, cast.cast_info.model_name)
+            sp_proc = start_shairport(name, fifo, sp_port, udp_base, options["receiver"])
             zone = {
                 "name": friendly,
                 "fifo": fifo,
@@ -516,7 +666,11 @@ def main():
                 "sample_rate": PIPE_SAMPLE_RATE,
                 "sample_format": FFMPEG_INPUT_FORMAT,
                 "channels": 2,
+                "delay_file": str(cast_delay_file(name)),
             }
+            zone.update(options)
+            if options["receiver"] == "sendspin":
+                zone["lead_s"] = sendspin_lead(name)
             bridge_proc = start_bridge_worker(zone)
             zones[name] = {"shairport": sp_proc, "bridge": bridge_proc, "zone": zone,
                            "sp_port": sp_port, "udp_base": udp_base}
@@ -557,6 +711,11 @@ def main():
                     old = devices.get(name)
                     if old is None or name in new:
                         continue
+                    if c.cast_info.uuid != old.cast_info.uuid:
+                        # Another device with the same name: a stereo pair
+                        # advertises its own name from the speaker (port 8009)
+                        # and from the pair (port 32xxx). Not a move.
+                        continue
                     devices[name] = c
                     if name in zones and (old.cast_info.host, old.cast_info.port) != \
                             (c.cast_info.host, c.cast_info.port):
@@ -594,7 +753,8 @@ def main():
                 if entry["shairport"].poll() is not None:
                     log.warning("shairport-sync for '%s' died, restarting", name)
                     entry["shairport"] = start_shairport(
-                        name, entry["zone"]["fifo"], entry["sp_port"], entry["udp_base"])
+                        name, entry["zone"]["fifo"], entry["sp_port"], entry["udp_base"],
+                        entry["zone"]["receiver"])
                 if entry["bridge"].poll() is not None:
                     log.warning("bridge worker for '%s' died, restarting", name)
                     entry["bridge"] = start_bridge_worker(entry["zone"])

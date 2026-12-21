@@ -55,20 +55,14 @@ RUN apk add --no-cache \
     avahi-dev libplist-dev libsodium-dev libgcrypt-dev \
     util-linux-dev ffmpeg-dev xxd libplist-util ca-certificates mosquitto-dev
 WORKDIR /tmp
-# Pinned to the 5.6.3 release, plus a local patch: for senders that send SSRC 0 on
-# buffered AirPlay 2 packets (Music Assistant's cliairplay), take the audio format from
-# the stream SETUP's audioFormat instead. See mikebrady/shairport-sync#2319.
-COPY sps-ssrc0-fallback.patch /tmp/sps-ssrc0-fallback.patch
-# Pinned to 5.8.1 (bedd89d4, "Fix over-zealous setup stage checking"; the
-# 5.8.1 tag itself still points at the 5.8 commit, without that fix), so a
-# rebuild can't pull in untested upstream changes. Built with the blockaudio
-# backend, which the AirPlay 1 bridge reads.
-#ARG SPS_COMMIT=bedd89d4a28759fe690bca5292192d2a774e9b06
+# Pinned to the 5.9 release tag, so a rebuild can't pull in untested upstream
+# changes; SPS_TAG picks another release. Built with the blockaudio backend,
+# which the AirPlay 1 bridge reads. From 5.9 the MediaRemote relay is included
+# by default with AirPlay 2.
+ARG SPS_TAG=5.9
 RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
-#RUN git clone --depth 1 --branch 5.6.3 https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
     cd shairport-sync-ap2 && \
- #   git checkout ${SPS_COMMIT} && \
-    #git apply /tmp/sps-ssrc0-fallback.patch && \
+    git checkout -q "${SPS_TAG}" && \
     autoreconf -fi && \
     ./configure \
         --prefix=/usr \

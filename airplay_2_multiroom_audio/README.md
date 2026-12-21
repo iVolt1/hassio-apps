@@ -88,7 +88,8 @@ The easiest way to collect everything is the web panel's **Download logs**. The 
 ## Known limitations
 
 - The iOS Spotify app's own in-app device picker initially shows these zones as classic AirPlay-1-only, regardless of what they actually support. If you hit this, use iOS's system AirPlay picker instead (tap the AirPlay icon, or the status-bar clock/Dynamic Island while something is playing) to select the zone as full AirPlay 2 at least once — after that first play, Spotify's own picker seems to pick up on its real AirPlay 2 capability and shows it correctly from then on.
-- Grouping a Cast-backed zone together with a sink-backed (true AirPlay 2) zone likely won't play in tight sync. Sink-backed zones stay tightly synced with each other because they share AirPlay 2's own timing protocol (PTP, via nqptp) directly. A Cast-backed zone's audio, by contrast, is relayed through to the Cast device rather than played by an AirPlay 2 receiver itself, so it picks up its own separate buffering/latency along the way — it should stay in sync with other Cast-backed zones reasonably well, but not with the sink-backed ones. If you're grouping across both kinds regularly, placing AP2 (sink-backed) speakers and Cast-backed speakers in different, separated areas of the house helps mask any drift between them.
+- Cast zones on the Default Media Receiver (Cast groups, stereo pairs, Nest Minis, or any zone set to it) play behind the other rooms. The Cast device buffers the stream itself, typically 1–3 s, and the zone can start at most 0.9 s early to make up for it (see **Cast zones set their own offset** below). Cast zones on the Sendspin receiver, such as a Chromecast Audio, play in step with the other zones. If you group both kinds regularly, keeping Default Media Receiver speakers in a separate area of the house hides the difference.
+- Google's own stereo pairs of Nest Minis can fall behind after a few minutes of playing and drop the stream, or the lead speaker can drop off the network. The add-on can't keep a pair's two halves in step itself, so a pair is only as reliable as Google's pairing on those speakers.
 
 ## Advanced
 
@@ -117,6 +118,20 @@ audio_backend_latency_offset_in_seconds = -0.25;
 ```
 
 The value is in seconds, and a negative value makes the zone play earlier. Because each zone has its own file, the offset applies only to that zone.
+
+**Cast zones play through the Sendspin Cast receiver.** The bridge launches a Sendspin receiver app on the Cast device (published from [iVolt1/cast](https://github.com/iVolt1/cast), app ID `FB2B8FD2`), pairs with it and sends it each chunk of audio with the time it is due. The receiver keeps its clock in step with the bridge's and plays each chunk on time, so a Cast zone plays in sync with the other zones. Its zone starts 0.6 s early (a latency offset of −0.6 s) to give the bridge time to get the audio there; an offset in the zone's `.custom` file is used instead, and must be −0.3 or less. The receiver's own output delay comes from the Cast model; to set it yourself, put `{"sync_delay_ms": 150}` (for example) in `<zone name>-cast.json` in the same folder, and restart the add-on.
+
+Cast groups refuse to launch other apps, and a Google Nest Mini runs the receiver but has no Web Audio to play it with (it says so aloud). So group and Nest Mini zones keep the Default Media Receiver unless their `-cast.json` sets `"receiver": "sendspin"`.
+
+If the receiver can't be started on a device (the device refuses the app, the receiver reports it can't play there, or it doesn't connect within 30 s), the zone plays through the Default Media Receiver instead, behind the other rooms, until the add-on restarts. The bridge log says why, in a line starting `Could not start the Sendspin receiver`.
+
+**To use the Default Media Receiver instead,** put `{"receiver": "default"}` in `<zone name>-cast.json`. A Cast device buffers a few seconds of the stream it loads there, so the zone plays behind the other rooms. With it, the following applies.
+
+**Stream format.** The Default Media Receiver gets a live 24-bit FLAC stream from the bridge: lossless, at about half the size of WAV, which suits speakers on Wi-Fi. `"stream_format"` (`flac`, `wav` or `mp3`) and `"stream_type"` (`LIVE` or `BUFFERED`) in `<zone name>-cast.json` change it, for example `{"receiver": "default", "stream_format": "wav"}`. `cast_bridge_manager.log` shows the settings each zone starts with.
+
+**Volume.** A Cast zone's AirPlay volume sets the Cast device's own volume, so a change takes effect at once instead of after the device's buffer. The audio itself stays at full scale. A volume set on the device (for example in Google Home) holds until the next AirPlay volume change.
+
+**Cast zones set their own offset.** While a Cast zone plays, its bridge measures how far behind the Cast device plays (`Cast delay` lines in `<zone name>-bridge.log`) and keeps the result in `<zone name>-cast-delay.json` in the same folder. From the zone's next start, it plays that much early, up to 0.9 s: a sender gives only about a second of lead (an iPhone about 1.1 s), so a larger offset would cut off the start of each track. A Cast device that buffers more than that still plays behind the other rooms, by the difference. An offset set in the zone's `.custom` file is used instead. Delete the `.json` file to stop the automatic offset until the next measurement.
 
 ### MQTT and Home Assistant
 

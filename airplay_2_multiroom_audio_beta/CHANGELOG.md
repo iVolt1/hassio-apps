@@ -3,6 +3,27 @@
 All notable changes to the AirPlay 2 Multiroom Audio add-on are listed here.
 Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.240] - 2026-12-21 (beta)
+
+### Changed
+
+- Dockerfile cleaned up: shairport-sync is pinned to the 5.9 release tag
+  (`SPS_TAG`) instead of following its master branch; the unused SSRC-0
+  patch (fixed upstream in 5.9), its stale comments and `Dockerfile.txt` are
+  removed.
+- README: Cast stream format and volume, and the known limitations brought up
+  to date for the Sendspin receiver and Nest Mini stereo pairs.
+
+## [0.239] - 2026-12-21 (beta)
+
+### Changed
+
+- shairport-sync 5.9 (from 5.8.1-dev). It includes security fixes in session
+  setup and pairing, and its MediaRemote relay is now built in by default,
+  so iPhones, iPads and Macs can show now-playing information and controls for
+  a zone. With 5.9 (and an updated Spotify app), picking a zone on an iPhone
+  that is already playing no longer starts silent.
+
 ## [0.238] - 2026-12-20 (beta)
 
 ### Changed
