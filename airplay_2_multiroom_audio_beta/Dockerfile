@@ -62,7 +62,7 @@ WORKDIR /tmp
 ARG SPS_TAG=5.9
 RUN git clone https://github.com/mikebrady/shairport-sync.git shairport-sync-ap2 && \
     cd shairport-sync-ap2 && \
-    git checkout -q "${SPS_TAG}" && \
+    #git checkout -q "${SPS_TAG}" && \
     autoreconf -fi && \
     ./configure \
         --prefix=/usr \
